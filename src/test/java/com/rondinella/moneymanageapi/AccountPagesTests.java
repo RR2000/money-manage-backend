@@ -101,9 +101,9 @@ class AccountPagesTests {
     JsonNode next = movements(auth, id, "{\"limit\":5,\"offset\":5}");
     assertNotEquals(first.get("items").get(4).get("id").asLong(), next.get("items").get(0).get("id").asLong());
 
-    JsonNode salary = movements(auth, id, "{\"q\":\"STIPENDIO\",\"limit\":200}");
+    JsonNode salary = movements(auth, id, "{\"q\":\"SALARY\",\"limit\":200}");
     assertTrue(salary.get("items").size() >= 12);
-    salary.get("items").forEach(m -> assertTrue(m.get("description").asString().startsWith("Stipendio")));
+    salary.get("items").forEach(m -> assertTrue(m.get("description").asString().startsWith("Salary")));
 
     JsonNode byAmount = movements(auth, id, "{\"q\":\"720,00\",\"limit\":200}");
     assertTrue(byAmount.get("items").size() >= 12);

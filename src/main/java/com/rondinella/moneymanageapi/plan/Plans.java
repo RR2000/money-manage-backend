@@ -674,7 +674,7 @@ public class Plans {
   // ---- sample data
 
   /**
-   * A plan of the sample data, "Indipendenza (esempio)", with two versions saved 12 and 5 months ago from the history of
+   * A plan of the sample data, "Independence (example)", with two versions saved 12 and 5 months ago from the history of
    * the sample investments (the first: 300 a month, nothing else; the second: 400 a month, a car in two years, the
    * payment up by 200 when the loan ends), so the page shows planned against real at once.
    */
@@ -683,7 +683,7 @@ public class Plans {
     LocalDate target = LocalDate.of(today.getYear() + 19, 6, 30);
     tx.executeWithoutResult(status -> {
       Plan plan = new Plan();
-      plan.setName("Indipendenza (esempio)");
+      plan.setName("Independence (example)");
       LocalDate first = today.minusMonths(12);
       LocalDate second = today.minusMonths(5);
       ZoneId zone = AccountPages.ZONE;
@@ -692,8 +692,8 @@ public class Plans {
       saveVersion(plan.getId(), 1, sampleValues(target, "300", List.of()), sampleMoney(answer, first),
           first.atTime(20, 0).atZone(zone).toInstant(), first);
       List<EventInput> list = List.of(
-          new EventInput("ONE_OFF", LocalDate.of(today.getYear() + 2, 9, 1), new BigDecimal("-15000"), "Auto nuova (esempio)"),
-          new EventInput("MONTHLY", LocalDate.of(today.getYear() + 3, 1, 1), new BigDecimal("200"), "Fine prestito (esempio)"));
+          new EventInput("ONE_OFF", LocalDate.of(today.getYear() + 2, 9, 1), new BigDecimal("-15000"), "New car (example)"),
+          new EventInput("MONTHLY", LocalDate.of(today.getYear() + 3, 1, 1), new BigDecimal("200"), "Loan paid off (example)"));
       saveVersion(plan.getId(), 2, sampleValues(target, "400", list), sampleMoney(answer, second),
           second.atTime(21, 0).atZone(zone).toInstant(), second);
     });

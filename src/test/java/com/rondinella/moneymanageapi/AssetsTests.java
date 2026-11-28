@@ -80,11 +80,11 @@ class AssetsTests {
     JsonNode a = assets(register(true));
     assertEquals("EUR", a.get("currency").asString());
     assertEquals(1, a.get("realEstates").size());
-    assertEquals("Bilocale (esempio)", a.get("realEstates").get(0).get("name").asString());
+    assertEquals("Two-room flat (example)", a.get("realEstates").get(0).get("name").asString());
 
     JsonNode others = a.get("otherAssets");
     assertEquals(2, others.size());
-    assertEquals("Auto (esempio)", others.get(0).get("name").asString(), "largest first");
+    assertEquals("Car (example)", others.get(0).get("name").asString(), "largest first");
     assertEquals("VEHICLE", others.get(0).get("kind").asString());
     same("9500", others.get(0).get("value"));
     assertEquals(today().minusMonths(3).withDayOfMonth(1).toString(), others.get(0).get("valuedOn").asString());

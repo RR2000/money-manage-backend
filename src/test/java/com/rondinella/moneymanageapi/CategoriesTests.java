@@ -117,7 +117,7 @@ class CategoriesTests {
         fixed.add(c.get("name").asString());
       }
     });
-    assertEquals(List.of("Abbonamenti (esempio)", "Assicurazioni (esempio)", "Bollette (esempio)", "Casa (esempio)"), fixed);
+    assertEquals(List.of("Bills (example)", "Home (example)", "Insurance (example)", "Subscriptions (example)"), fixed);
     assertEquals(8, overview.get("rules").size());
     long uncategorized = overview.get("uncategorized").asLong();
     assertTrue(uncategorized > 0, "the small expenses and the interests have no category");
@@ -131,12 +131,12 @@ class CategoriesTests {
     assertEquals(uncategorized, costs.get("uncategorized").asLong());
     assertEquals(4, costs.get("categories").size());
     JsonNode casa = costs.get("categories").get(0);
-    assertEquals("Casa (esempio)", casa.get("name").asString(), "the rent is the largest");
+    assertEquals("Home (example)", casa.get("name").asString(), "the rent is the largest");
     same("720", casa.get("monthly"));
     same("8640", casa.get("yearly"));
     JsonNode insurance = null;
     for (JsonNode c : costs.get("categories")) {
-      if (c.get("name").asString().startsWith("Assicurazioni")) {
+      if (c.get("name").asString().startsWith("Insurance")) {
         insurance = c;
       }
     }
@@ -155,9 +155,9 @@ class CategoriesTests {
     for (JsonNode u : costs.get("upcoming")) {
       String rule = u.get("rule").isNull() ? "" : u.get("rule").asString();
       switch (rule) {
-        case "assicurazione" -> yearly = u;
-        case "abbonamento" -> phone = u;
-        case "bolletta gas" -> gas = u;
+        case "insurance" -> yearly = u;
+        case "subscription" -> phone = u;
+        case "gas bill" -> gas = u;
         default -> {
         }
       }
@@ -174,8 +174,8 @@ class CategoriesTests {
 
     // a movement says its category; the ones without one can be listed alone, for one account or for all
     String checking = AccountPages.idOf(SampleData.CHECKING);
-    JsonNode rent = find(movements(auth, checking, "{\"q\":\"affitto\",\"limit\":5}").get("items"), "Affitto (esempio)");
-    assertEquals("Casa (esempio)", rent.get("category").asString());
+    JsonNode rent = find(movements(auth, checking, "{\"q\":\"rent\",\"limit\":5}").get("items"), "Rent (example)");
+    assertEquals("Home (example)", rent.get("category").asString());
     assertEquals("RULE", rent.get("categorySource").asString());
     assertEquals(checking, rent.get("accountId").asString());
     JsonNode loose = movements(auth, null, "{\"uncategorized\":true,\"limit\":200}");

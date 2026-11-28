@@ -5,7 +5,7 @@ import org.springframework.security.config.oauth2.client.CommonOAuth2Provider;
 import org.springframework.security.oauth2.client.registration.ClientRegistration;
 import org.springframework.stereotype.Component;
 
-/** "Accedi con GitHub", on only when GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are set (a GitHub OAuth App). */
+/** "Log in with GitHub", on only when GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET are set (a GitHub OAuth App). */
 @Component
 public class GitHubLogin {
 

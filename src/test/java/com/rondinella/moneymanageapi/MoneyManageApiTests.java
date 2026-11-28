@@ -122,7 +122,7 @@ class MoneyManageApiTests {
         .andExpect(status().isCreated());
     mvc.perform(get("/api/realestate").header("Authorization", bob)).andExpect(jsonPath("$", hasSize(1)));
     mvc.perform(get("/api/realestate").header("Authorization", alice))
-        .andExpect(jsonPath("$[*].name", contains("Bilocale (esempio)")));
+        .andExpect(jsonPath("$[*].name", contains("Two-room flat (example)")));
   }
 
   @Test

@@ -101,19 +101,7 @@ public class EmailLinks {
     }
     String token = newToken(user.get(), EmailToken.Purpose.RESET, email, RESET_TTL);
     String link = settings.web() + "/reset-password#token=" + token;
-    send(email, "Money Manage - reimposta la password (reset your password)", """
-        Ciao,
-
-        è stato chiesto di reimpostare la password dell'account Money Manage "%1$s".
-        Per sceglierne una nuova apri questo link entro 30 minuti:
-
-        %2$s
-
-        Poi accedi con lo username "%1$s" (oppure con questa email) e la nuova password.
-        Il link vale una volta sola. Se non sei stato tu, ignora questa email: la password resta quella di prima.
-
-        ---
-
+    send(email, "Money Manage - reset your password (reimposta la password)", """
         Hi,
 
         someone asked to reset the password of the Money Manage account "%1$s".
@@ -124,15 +112,27 @@ public class EmailLinks {
         Then log in with the username "%1$s" (or with this email) and the new password.
         The link works only once. If it wasn't you, ignore this email: your password stays the same.
 
+        ---
+
+        Ciao,
+
+        è stato chiesto di reimpostare la password dell'account Money Manage "%1$s".
+        Per sceglierne una nuova apri questo link entro 30 minuti:
+
+        %2$s
+
+        Poi accedi con lo username "%1$s" (oppure con questa email) e la nuova password.
+        Il link vale una volta sola. Se non sei stato tu, ignora questa email: la password resta quella di prima.
+
         --
         Money Manage, %3$s
-        Messaggio automatico, le risposte non vengono lette. Automatic message, replies are not read.
+        Automatic message, replies are not read. Messaggio automatico, le risposte non vengono lette.
         """.formatted(user.get().getUsername(), link, settings.web()));
   }
 
   /**
    * Sets a new password with a link from {@link #requestReset}; 400 if the link is unknown, used or expired. Also
-   * for an account born from "Accedi con GitHub", which had no password of its own: from now on it has one.
+   * for an account born from "Log in with GitHub", which had no password of its own: from now on it has one.
    * Returns the username to log in with (the link is the proof, its holder may see it).
    */
   @Transactional
@@ -152,7 +152,7 @@ public class EmailLinks {
 
   /**
    * Sends a confirmation link to the email the user wants on the account. Nothing changes until the link is opened:
-   * an address becomes the account's only once its owner has confirmed it (it is also how "Accedi con GitHub" finds
+   * an address becomes the account's only once its owner has confirmed it (it is also how "Log in with GitHub" finds
    * the account again).
    */
   @Transactional
@@ -168,19 +168,7 @@ public class EmailLinks {
     }
     String token = newToken(user, EmailToken.Purpose.VERIFY, email, VERIFY_TTL);
     String link = settings.web() + "/verify-email#token=" + token;
-    send(email, "Money Manage - conferma l'email (confirm your email)", """
-        Ciao,
-
-        questo indirizzo è stato indicato come email dell'account Money Manage "%1$s".
-        Per confermarlo apri questo link entro 24 ore:
-
-        %2$s
-
-        Servirà per reimpostare la password se la dimentichi. Se non sei stato tu, ignora questa email:
-        senza conferma l'indirizzo non viene usato.
-
-        ---
-
+    send(email, "Money Manage - confirm your email (conferma l'email)", """
         Hi,
 
         this address was given as the email of the Money Manage account "%1$s".
@@ -191,9 +179,21 @@ public class EmailLinks {
         It will be used to reset the password if you forget it. If it wasn't you, ignore this email:
         without confirmation the address is not used.
 
+        ---
+
+        Ciao,
+
+        questo indirizzo è stato indicato come email dell'account Money Manage "%1$s".
+        Per confermarlo apri questo link entro 24 ore:
+
+        %2$s
+
+        Servirà per reimpostare la password se la dimentichi. Se non sei stato tu, ignora questa email:
+        senza conferma l'indirizzo non viene usato.
+
         --
         Money Manage, %3$s
-        Messaggio automatico, le risposte non vengono lette. Automatic message, replies are not read.
+        Automatic message, replies are not read. Messaggio automatico, le risposte non vengono lette.
         """.formatted(user.getUsername(), link, settings.web()));
   }
 

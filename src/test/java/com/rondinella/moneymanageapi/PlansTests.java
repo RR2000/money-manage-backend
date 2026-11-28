@@ -106,7 +106,7 @@ class PlansTests {
     JsonNode overview = read(auth, "/api/plans");
     assertEquals(1, overview.get("plans").size());
     JsonNode summary = overview.get("plans").get(0);
-    assertEquals("Indipendenza (esempio)", summary.get("name").asString());
+    assertEquals("Independence (example)", summary.get("name").asString());
     assertEquals(2, summary.get("versions").asInt());
     JsonNode tracking = summary.get("tracking");
     assertEquals(2, tracking.get("version").asInt());

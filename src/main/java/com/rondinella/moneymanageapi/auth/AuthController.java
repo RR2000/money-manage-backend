@@ -42,8 +42,8 @@ public class AuthController {
 
   /**
    * Which ways to log in the web app should offer, and where they start: password (login and sign-up), GitHub,
-   * passwordReset ("forgot password" by email), oidc ("Entra con raoulrondinella.dev", with oidcLogoutUrl once the
-   * provider has been reached: the web app adds id_token_hint), demo ("Prova la demo": POST /api/demo makes a sandbox).
+   * passwordReset ("forgot password" by email), oidc ("Continue with raoulrondinella.dev", with oidcLogoutUrl once the
+   * provider has been reached: the web app adds id_token_hint), demo ("Try the demo": POST /api/demo makes a sandbox).
    */
   @GetMapping("/providers")
   public Map<String, Object> providers() {

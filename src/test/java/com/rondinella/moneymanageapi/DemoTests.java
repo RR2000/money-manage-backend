@@ -47,7 +47,7 @@ import static org.mockito.Mockito.*;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.*;
 
 /**
- * "Prova la demo": a sandbox per visitor with the sample data, its limits, what it cannot do, its end and the hourly
+ * "Try the demo": a sandbox per visitor with the sample data, its limits, what it cannot do, its end and the hourly
  * cleanup, which must never touch another account. Every sandbox here comes from an address of its own (X-Real-IP,
  * as swag sets it), so the limit per address only shows where it is tested. Made-up data only.
  */

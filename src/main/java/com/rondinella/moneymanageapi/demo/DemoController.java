@@ -14,7 +14,7 @@ import org.springframework.web.server.ResponseStatusException;
 import java.util.Map;
 
 /**
- * "Prova la demo" (/demo in the web app): a sandbox of one's own with the sample data, without a password or a
+ * "Try the demo" (/demo in the web app): a sandbox of one's own with the sample data, without a password or a
  * sign-up. 404 while the demo is off (MONEY_DEMO_ENABLED); 429 with the code DEMO_LIMIT_IP or DEMO_FULL over the
  * limits; otherwise the token, as a login answers it.
  */

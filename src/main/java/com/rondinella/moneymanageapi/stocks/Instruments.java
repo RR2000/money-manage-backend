@@ -173,12 +173,12 @@ public class Instruments {
           continue; // header
         }
         throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-            "Riga " + (i + 1) + " non valida: servono data e prezzo (es. 2024-01-31,80.5)");
+            "Line " + (i + 1) + " is not valid: a date and a price are needed (e.g. 2024-01-31,80.5)");
       }
       byDate.put(date, price);
     }
     if (byDate.isEmpty()) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Nessun prezzo nel file");
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No prices in the file");
     }
     Currency eur = SymbolResolver.INVESTMENT_CURRENCY;
     transaction.executeWithoutResult(status -> {
@@ -194,7 +194,7 @@ public class Instruments {
 
   private Fetched fetch(String symbol) {
     if (!alphaVantage.enabled()) {
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "Alpha Vantage non e' configurato: importa i prezzi da un CSV");
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "Alpha Vantage is not configured: import the prices from a CSV");
     }
     String key = symbol.toUpperCase(Locale.ROOT);
     Fetched cached = previews.get(key);
@@ -218,22 +218,22 @@ public class Instruments {
       return fetched;
     } catch (IOException e) {
       String message = e.getMessage() != null && e.getMessage().contains("limit")
-          ? "Limite giornaliero di Alpha Vantage raggiunto: riprova domani o importa un CSV"
-          : "Alpha Vantage non ha prezzi per questo simbolo";
+          ? "Alpha Vantage daily limit reached: try again tomorrow or import a CSV"
+          : "Alpha Vantage has no prices for this symbol";
       throw new ResponseStatusException(HttpStatus.NOT_FOUND, message);
     }
   }
 
   private void requireOwn(String isin) {
     if (isin == null || !transactions.findDistinctIsin().contains(isin)) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "Nessun investimento con questo ISIN");
+      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No investment with this ISIN");
     }
   }
 
   private static String validSymbol(String symbol) {
     String s = symbol == null ? "" : symbol.trim();
     if (!SYMBOL.matcher(s).matches()) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Simbolo non valido (es. IWDA.AMS)");
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Symbol not valid (e.g. IWDA.AMS)");
     }
     return s.toUpperCase(Locale.ROOT);
   }
