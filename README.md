@@ -165,7 +165,7 @@ and tick "sample data", or leave it empty and upload your own files. Every accou
   next month to the target month; the projection only leaves out the others), `EVENT_AMOUNT` (not 0, two decimals),
   `EVENT_LABEL` (60), `TOO_MANY` (20 plans), `TOO_MANY_VERSIONS` (1000). The sample data come with a plan in two versions,
   saved 12 and 5 months before. Only euro, as on the investments page.
-- **Accounts**: registration and login with a JWT, optional "Accedi con GitHub" (an account is found again only by a
+- **Accounts**: registration and login with a JWT, optional "Log in with GitHub" (an account is found again only by a
   verified GitHub email), optional "forgot password" by email (`POST /api/auth/password/forgot`, then
   `/api/auth/password/reset` with the token of the link). The account's email is set from a confirmation link
   (`POST /api/account/email`, then `/api/auth/email/confirm`), also at registration. Each user has a PostgreSQL schema of their own
@@ -230,7 +230,7 @@ The database user must be able to create schemas in its database (one schema per
 |---|---|---|
 | `DB_URL` | `jdbc:postgresql://localhost:5432/money` | JDBC URL |
 | `DB_USER` / `DB_PASSWORD` | `money` / empty | credentials |
-| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | empty (off) | GitHub OAuth App for "Accedi con GitHub", callback `https://<site>/api/login/oauth2/code/github` |
+| `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` | empty (off) | GitHub OAuth App for "Log in with GitHub", callback `https://<site>/api/login/oauth2/code/github` |
 | `AUTH_MODE` | `legacy` | `legacy`, `both` or `oidc` (see "Single sign-on"); `oidc` without the two below: no start |
 | `MONEY_OIDC_ISSUER` | empty (off) | issuer of the OpenID provider, e.g. `https://auth.example.org` (discovery at `/.well-known/openid-configuration`) |
 | `MONEY_OIDC_CLIENT_ID` | empty (off) | client id of a public client with PKCE at the provider |
@@ -255,11 +255,11 @@ The database user must be able to create schemas in its database (one schema per
 
 - Every user has a schema `u<id>` of their own, chosen by the server from the logged-in account (never from the
   request); the tests check that two users never see each other's data, endpoint by endpoint.
-- Passwords with BCrypt; login tokens signed HMAC-SHA256, valid 24 hours. "Accedi con GitHub" links only a
+- Passwords with BCrypt; login tokens signed HMAC-SHA256, valid 24 hours. "Log in with GitHub" links only a
   verified email.
 - Login with the username (any case: usernames differing only in case cannot be registered) or with the account's
   confirmed email (also the GitHub one), same answer for every failure. A password reset also gives an account born
-  from "Accedi con GitHub" a password; the mail and the reset page say the username to log in with.
+  from "Log in with GitHub" a password; the mail and the reset page say the username to log in with.
 - Login: after 5 wrong passwords an account is refused for 15 minutes (username and email share the count; also for
   usernames that do not exist);
   at most 30 registrations every 15 minutes for the whole site. The reverse proxy also limits per address.

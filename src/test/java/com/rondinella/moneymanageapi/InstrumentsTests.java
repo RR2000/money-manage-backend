@@ -274,7 +274,7 @@ class InstrumentsTests {
 
     mvc.perform(post("/api/instruments/{isin}/prices", isin).header("Authorization", auth).contentType("text/csv")
             .content("2024-01-01,10\nnot a line\n"))
-        .andExpect(status().isBadRequest()).andExpect(status().reason(containsString("Riga 2")));
+        .andExpect(status().isBadRequest()).andExpect(status().reason(containsString("Line 2")));
     mvc.perform(get("/api/instruments/preview").param("symbol", "IWDA.AMS").header("Authorization", auth))
         .andExpect(status().isConflict());
     verify(alphaVantage, never()).search(anyString());

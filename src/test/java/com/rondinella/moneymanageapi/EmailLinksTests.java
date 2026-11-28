@@ -135,9 +135,9 @@ class EmailLinksTests {
     assertEquals(known.getResponse().getHeaderNames(), unknown.getResponse().getHeaderNames());
 
     ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
-    verify(mailer, timeout(5000)).send(eq(email), ArgumentMatchers.contains("reimposta la password"), text.capture());
+    verify(mailer, timeout(5000)).send(eq(email), ArgumentMatchers.contains("reset your password"), text.capture());
     assertThat(text.getValue(), containsString("\"" + username + "\""));
-    assertThat(text.getValue(), containsString("30 minuti"));
+    assertThat(text.getValue(), containsString("30 minutes"));
     verify(mailer, after(300).never()).send(eq(nobody), anyString(), anyString());
   }
 
@@ -289,7 +289,7 @@ class EmailLinksTests {
     forgot(email, ip()).andExpect(status().isAccepted());
     ArgumentCaptor<String> text = ArgumentCaptor.forClass(String.class);
     verify(mailer, timeout(5000)).send(eq(email), anyString(), text.capture());
-    assertThat(text.getValue(), containsString("accedi con lo username \"" + username + "\" (oppure con questa email)"));
+    assertThat(text.getValue(), containsString("log in with the username \"" + username + "\" (or with this email)"));
     Matcher m = RESET_LINK.matcher(text.getValue());
     assertTrue(m.find());
     reset(m.group(1), "new-password-1").andExpect(status().isOk()).andExpect(jsonPath("$.username").value(username));
@@ -305,7 +305,7 @@ class EmailLinksTests {
     assertTrue(token.find());
     mvc.perform(get("/api/account").header("Authorization", "Bearer " + token.group(1)))
         .andExpect(jsonPath("$.username").value(username));
-    // and "Accedi con GitHub" still finds the same account
+    // and "Log in with GitHub" still finds the same account
     assertEquals(username, gitHubUsers.toLocalUser(List.of(new GitHubEmail(email, true, true)), gitHubLogin).getName());
   }
 

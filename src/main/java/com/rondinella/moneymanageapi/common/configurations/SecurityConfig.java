@@ -62,7 +62,7 @@ public class SecurityConfig {
         .csrf(csrf -> csrf.ignoringRequestMatchers("/api/**"))
         .authorizeHttpRequests(auth -> auth
             .requestMatchers("/api/auth/**").permitAll()
-            // "Prova la demo": a sandbox without a login (404 while the demo is off)
+            // "Try the demo": a sandbox without a login (404 while the demo is off)
             .requestMatchers(HttpMethod.POST, "/api/demo").permitAll()
             // the bank sends the browser back without a login: the one-time state says whose it is
             .requestMatchers(HttpMethod.GET, "/api/banking/callback").permitAll()

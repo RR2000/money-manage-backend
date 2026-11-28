@@ -29,7 +29,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 /**
- * "Entra con raoulrondinella.dev" with AUTH_MODE=both, against a fake OpenID provider on a local port (real HTTP for
+ * "Continue with raoulrondinella.dev" with AUTH_MODE=both, against a fake OpenID provider on a local port (real HTTP for
  * discovery, keys, token and userinfo; the test plays the browser). Password and GitHub logins stay on.
  */
 @SpringBootTest(properties = {

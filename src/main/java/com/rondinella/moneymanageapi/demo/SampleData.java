@@ -29,18 +29,18 @@ import java.util.Random;
  * accounts, a fake ETF bought every month (a few sold four months ago) and a fake bond ETF bought every three months
  * (with their own fake price history up to today, no market data calls), a flat, a car, some gold and a car loan; categories
  * with their rules (rent, bills, subscriptions and the car insurance are fixed costs; some small expenses stay without
- * a category). Every name says "esempio": nothing here is real.
+ * a category). Every name says "example": nothing here is real.
  */
 @Service
 public class SampleData {
 
-  public static final String CHECKING = "Conto_corrente";
-  public static final String SAVINGS = "Risparmi";
+  public static final String CHECKING = "Checking";
+  public static final String SAVINGS = "Savings";
   public static final String ETF_ISIN = "XX0000000001";
   public static final String BOND_ISIN = "XX0000000002";
   private static final String ETF_SYMBOL = "DEMO-ETF";
   private static final String BOND_SYMBOL = "DEMO-BOND";
-  private static final String[] SMALL_EXPENSES = {"Ristorante", "Benzina", "Farmacia", "Libri", "Cinema", "Bar"};
+  private static final String[] SMALL_EXPENSES = {"Restaurant", "Fuel", "Pharmacy", "Books", "Cinema", "Bar"};
 
   private final BankTransactionService bankTransactionService;
   private final BrokerTransactionRepository brokerTransactionRepository;
@@ -82,15 +82,15 @@ public class SampleData {
     LocalDate start = today.minusMonths(12).withDayOfMonth(1);
     for (LocalDate day = start; !day.isAfter(today); day = day.plusDays(1)) {
       int dom = day.getDayOfMonth();
-      if (dom == 1) txs.add(tx(CHECKING, day, 9, "Affitto (esempio)", -720));
-      if (dom == 5) txs.add(tx(CHECKING, day, 10, "Bollette luce e gas", -(70 + rng.nextInt(60))));
-      if (dom == 27) txs.add(tx(CHECKING, day, 8, "Stipendio (esempio)", 2150));
+      if (dom == 1) txs.add(tx(CHECKING, day, 9, "Rent (example)", -720));
+      if (dom == 5) txs.add(tx(CHECKING, day, 10, "Electricity and gas", -(70 + rng.nextInt(60))));
+      if (dom == 27) txs.add(tx(CHECKING, day, 8, "Salary (example)", 2150));
       if (dom == 28) {
-        txs.add(tx(CHECKING, day, 12, "Giroconto verso i risparmi", -300));
-        txs.add(tx(SAVINGS, day, 12, "Giroconto dal conto corrente", 300));
+        txs.add(tx(CHECKING, day, 12, "Transfer to savings", -300));
+        txs.add(tx(SAVINGS, day, 12, "Transfer from checking", 300));
       }
-      if (dom == 15 && day.getMonthValue() % 3 == 0) txs.add(tx(SAVINGS, day, 7, "Interessi", 18 + rng.nextInt(10)));
-      if (day.getDayOfWeek() == DayOfWeek.SATURDAY) txs.add(tx(CHECKING, day, 11, "Spesa supermercato", -(45 + rng.nextInt(65))));
+      if (dom == 15 && day.getMonthValue() % 3 == 0) txs.add(tx(SAVINGS, day, 7, "Interest", 18 + rng.nextInt(10)));
+      if (day.getDayOfWeek() == DayOfWeek.SATURDAY) txs.add(tx(CHECKING, day, 11, "Supermarket shopping", -(45 + rng.nextInt(65))));
       if (rng.nextInt(5) == 0) {
         String what = SMALL_EXPENSES[rng.nextInt(SMALL_EXPENSES.length)];
         txs.add(tx(CHECKING, day, 19, what, -(8 + rng.nextInt(55))));
@@ -102,15 +102,15 @@ public class SampleData {
     bankTransactionService.computeCumulativeAmount(SAVINGS, new BigDecimal("9120.00"));
   }
 
-  /** Fixed costs (Casa, Bollette, Abbonamenti, Assicurazioni) and three other categories, each with its rules. */
+  /** Fixed costs (Home, Bills, Subscriptions, Insurance) and three other categories, each with its rules. */
   private void categories() {
-    categories.seed("Casa (esempio)", true, "affitto");
-    categories.seed("Bollette (esempio)", true, "bollette luce", "bolletta gas");
-    categories.seed("Abbonamenti (esempio)", true, "abbonamento");
-    categories.seed("Assicurazioni (esempio)", true, "assicurazione");
-    categories.seed("Spesa (esempio)", false, "supermercato");
-    categories.seed("Stipendio (esempio)", false, "stipendio");
-    categories.seed("Giroconti (esempio)", false, "giroconto");
+    categories.seed("Home (example)", true, "rent");
+    categories.seed("Bills (example)", true, "electricity", "gas bill");
+    categories.seed("Subscriptions (example)", true, "subscription");
+    categories.seed("Insurance (example)", true, "insurance");
+    categories.seed("Groceries (example)", false, "supermarket");
+    categories.seed("Salary (example)", false, "salary");
+    categories.seed("Transfers (example)", false, "transfer");
   }
 
   /**
@@ -122,15 +122,15 @@ public class SampleData {
     for (LocalDate month = start; !month.isAfter(today); month = month.plusMonths(1)) {
       LocalDate phone = month.withDayOfMonth(3);
       if (!phone.isAfter(today)) {
-        txs.add(tx(CHECKING, phone, 7, "Abbonamento telefono (esempio)", -12.99));
+        txs.add(tx(CHECKING, phone, 7, "Phone subscription (example)", -12.99));
       }
       LocalDate gas = month.withDayOfMonth(12);
       if (month.getMonthValue() % 2 == start.getMonthValue() % 2 && !gas.isAfter(today)) {
-        txs.add(tx(CHECKING, gas, 10, "Bolletta gas (esempio)", -(60 + rng.nextInt(35))));
+        txs.add(tx(CHECKING, gas, 10, "Gas bill (example)", -(60 + rng.nextInt(35))));
       }
     }
-    txs.add(tx(CHECKING, start, 15, "Assicurazione auto (esempio)", -540));
-    txs.add(tx(CHECKING, today.withDayOfMonth(1), 15, "Assicurazione auto (esempio)", -540));
+    txs.add(tx(CHECKING, start, 15, "Car insurance (example)", -540));
+    txs.add(tx(CHECKING, today.withDayOfMonth(1), 15, "Car insurance (example)", -540));
   }
 
   private void etf(LocalDate today, Random rng) {
@@ -142,9 +142,9 @@ public class SampleData {
       price = price * Math.exp(0.006 + 0.04 * rng.nextGaussian());
       BigDecimal close = money(price);
       prices.add(price(ETF_SYMBOL, ETF_ISIN, month, close));
-      trades.add(trade(ETF_ISIN, "ETF Mondo (esempio)", month, BigDecimal.valueOf(2 + rng.nextInt(2)), close));
+      trades.add(trade(ETF_ISIN, "World ETF (example)", month, BigDecimal.valueOf(2 + rng.nextInt(2)), close));
       if (month.equals(sale)) {
-        trades.add(trade(ETF_ISIN, "ETF Mondo (esempio)", month.plusDays(10), BigDecimal.valueOf(-6), close));
+        trades.add(trade(ETF_ISIN, "World ETF (example)", month.plusDays(10), BigDecimal.valueOf(-6), close));
       }
     }
     today(prices, ETF_SYMBOL, ETF_ISIN, today);
@@ -161,7 +161,7 @@ public class SampleData {
       BigDecimal close = money(price);
       prices.add(price(BOND_SYMBOL, BOND_ISIN, month, close));
       if (month.getMonthValue() % 3 == start.getMonthValue() % 3) {
-        trades.add(trade(BOND_ISIN, "Obbligazioni Euro (esempio)", month, BigDecimal.TEN, close));
+        trades.add(trade(BOND_ISIN, "Euro Bonds (example)", month, BigDecimal.TEN, close));
       }
     }
     today(prices, BOND_SYMBOL, BOND_ISIN, today);
@@ -206,7 +206,7 @@ public class SampleData {
   }
 
   private void realEstate() {
-    RealEstateDto flat = new RealEstateDto(null, "Bilocale (esempio)", "Via dell'Esempio 1, Milano",
+    RealEstateDto flat = new RealEstateDto(null, "Two-room flat (example)", "1 Example Street, Milan",
         LocalDate.of(2019, 6, 15), new BigDecimal("145000"), new BigDecimal("168000"),
         new BigDecimal("650"), new BigDecimal("120"), "EUR");
     realEstateService.save(flat);
@@ -214,10 +214,10 @@ public class SampleData {
 
   /** a car valued three months ago, gold without a date (counted on every day), a car loan with payment and rate */
   private void otherAssetsAndDebts(LocalDate today) {
-    assets.create(new Assets.OtherAssetRequest("Auto (esempio)", "VEHICLE", new BigDecimal("9500"), "EUR",
+    assets.create(new Assets.OtherAssetRequest("Car (example)", "VEHICLE", new BigDecimal("9500"), "EUR",
         today.minusMonths(3).withDayOfMonth(1)), today);
-    assets.create(new Assets.OtherAssetRequest("Oro (esempio)", "GOLD", new BigDecimal("2400"), "EUR", null), today);
-    assets.create(new Assets.DebtRequest("Prestito auto (esempio)", new BigDecimal("6200"), "EUR", new BigDecimal("5.9"),
+    assets.create(new Assets.OtherAssetRequest("Gold (example)", "GOLD", new BigDecimal("2400"), "EUR", null), today);
+    assets.create(new Assets.DebtRequest("Car loan (example)", new BigDecimal("6200"), "EUR", new BigDecimal("5.9"),
         new BigDecimal("280"), null), today);
   }
 

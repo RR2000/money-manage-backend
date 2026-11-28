@@ -680,7 +680,7 @@ class BankingTests {
     bankingService.scheduledSync();
     verify(mailer, timeout(5000)).send(eq("alice@example.com"), contains("bank link"),
         argThat(text -> text.contains("Banca Finta") && text.contains("https://money.example.org/banks")
-            && text.contains("Ciao")));
+            && text.contains("Hi,") && text.contains("Ciao")));
     bankingService.scheduledSync();
     verify(mailer, after(300).times(1)).send(anyString(), anyString(), anyString());
   }

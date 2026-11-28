@@ -19,7 +19,7 @@ public class User {
   @Column(nullable = false)
   private String role = "USER";
 
-  /** Verified email from GitHub, only for accounts created with "Accedi con GitHub". */
+  /** Verified email from GitHub, only for accounts created with "Log in with GitHub". */
   @Column(unique = true)
   private String email;
 
@@ -28,7 +28,7 @@ public class User {
   private String idpSubject;
 
   /**
-   * A demo sandbox ("Prova la demo", see DemoAccounts): username demo-..., no email, no usable password, removed with
+   * A demo sandbox ("Try the demo", see DemoAccounts): username demo-..., no email, no usable password, removed with
    * its schema after {@link #expiresAt}. Never true for an account somebody registered.
    */
   @Column(nullable = false)

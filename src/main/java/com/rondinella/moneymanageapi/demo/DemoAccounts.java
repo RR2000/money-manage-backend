@@ -26,7 +26,7 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * The demo sandboxes: "Prova la demo" makes an account of its own for every visitor (username demo-&lt;random&gt;, no
+ * The demo sandboxes: "Try the demo" makes an account of its own for every visitor (username demo-&lt;random&gt;, no
  * email, no password anybody knows, the demo flag and an end {@link DemoSettings#lifetime()} later) with the sample
  * data, and answers its token like a login. What reaches outside money (bank, mail, the site's sign-on, market prices)
  * is refused for it (DemoGuard, StockPrices); everything else works, inside its own schema.

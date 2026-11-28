@@ -6,7 +6,7 @@ import org.springframework.stereotype.Component;
 import java.time.Duration;
 
 /**
- * "Prova la demo": a sandbox of its own for every visitor, with the sample data, by one click and without a password
+ * "Try the demo": a sandbox of its own for every visitor, with the sample data, by one click and without a password
  * (DemoAccounts). Off unless MONEY_DEMO_ENABLED=true; then POST /api/demo makes one, at most {@link #perIp()} an hour
  * from one address and {@link #maxActive()} open at the same time, each for {@link #lifetime()}.
  */

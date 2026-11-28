@@ -29,7 +29,7 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * "Entra con raoulrondinella.dev": login through the single sign-on of the site (an OpenID Connect provider, Zitadel),
+ * "Continue with raoulrondinella.dev": login through the single sign-on of the site (an OpenID Connect provider, Zitadel),
  * next to or instead of the password and GitHub logins (AUTH_MODE, see {@link AuthMode}). On only when the mode is
  * both or oidc and MONEY_OIDC_ISSUER and MONEY_OIDC_CLIENT_ID are set.
  * <p>
@@ -92,7 +92,7 @@ public class OidcLogin {
     return mode != AuthMode.LEGACY && !issuer.isEmpty() && !clientId.isEmpty();
   }
 
-  /** Username and password (login, sign-up, reset by email) and "Accedi con GitHub": off with AUTH_MODE=oidc. */
+  /** Username and password (login, sign-up, reset by email) and "Log in with GitHub": off with AUTH_MODE=oidc. */
   public boolean passwordLogin() {
     return mode != AuthMode.OIDC;
   }
