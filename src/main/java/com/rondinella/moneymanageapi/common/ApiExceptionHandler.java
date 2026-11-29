@@ -24,7 +24,8 @@ import java.util.NoSuchElementException;
 /**
  * Errors the web app can show, without what is inside them: the message of an unexpected exception can carry
  * the user's data (an amount, a description, a SQL detail), so it never reaches the response or the log.
- * Same body as Spring Boot's errors ({@code status}, {@code error}, {@code message}). The errors Spring already
+ * Same body as Spring Boot's errors ({@code status}, {@code error}, {@code message}), plus a {@code code} the web app
+ * turns into words of its own language (see {@link ApiError}). The errors Spring already
  * knows (ResponseStatusException with our own messages, bad parameters, login and access) go on as before.
  */
 @RestControllerAdvice
@@ -34,29 +35,38 @@ public class ApiExceptionHandler {
 
   @ExceptionHandler(NoSuchElementException.class)
   ResponseEntity<Map<String, Object>> notFound() {
-    return body(HttpStatus.NOT_FOUND, "Not found");
+    return body(HttpStatus.NOT_FOUND, "NOT_FOUND", "Not found");
   }
 
   @ExceptionHandler(DataIntegrityViolationException.class)
   ResponseEntity<Map<String, Object>> conflict() {
-    return body(HttpStatus.CONFLICT, "The data clashes with what is already there");
+    return body(HttpStatus.CONFLICT, "DATA_CONFLICT", "The data clashes with what is already there");
   }
 
   /** a parameter that is not what the endpoint takes (e.g. a date that is not one): the caller's mistake */
   @ExceptionHandler(TypeMismatchException.class)
   ResponseEntity<Map<String, Object>> badParameter() {
-    return body(HttpStatus.BAD_REQUEST, "Bad parameter");
+    return body(HttpStatus.BAD_REQUEST, "BAD_PARAMETER", "Bad parameter");
   }
 
   /** a body that is not the JSON the endpoint takes (e.g. a date that is not one): the caller's mistake, no details */
   @ExceptionHandler(HttpMessageNotReadableException.class)
   ResponseEntity<Map<String, Object>> badBody() {
-    return body(HttpStatus.BAD_REQUEST, "Bad request body");
+    return body(HttpStatus.BAD_REQUEST, "BAD_BODY", "Bad request body");
   }
 
   @ExceptionHandler(MaxUploadSizeExceededException.class)
   ResponseEntity<Map<String, Object>> tooLarge() {
-    return body(HttpStatus.CONTENT_TOO_LARGE, "File too large");
+    return body(HttpStatus.CONTENT_TOO_LARGE, "FILE_TOO_LARGE", "File too large");
+  }
+
+  /** an error with a code: the code and its values next to the message (see {@link ApiError}) */
+  @ExceptionHandler(ApiError.class)
+  ResponseEntity<Map<String, Object>> coded(ApiError e) {
+    HttpStatus status = HttpStatus.valueOf(e.getStatusCode().value());
+    ResponseEntity<Map<String, Object>> response = body(status, e.getCode(), e.getReason());
+    e.getParams().forEach(response.getBody()::putIfAbsent);
+    return response;
   }
 
   @ExceptionHandler(Exception.class)
@@ -67,7 +77,7 @@ public class ApiExceptionHandler {
     // the endpoint pattern, not the path: the path can hold an account name or an amount
     Object pattern = request.getAttribute(HandlerMapping.BEST_MATCHING_PATTERN_ATTRIBUTE);
     log.error("Unexpected {} on {} {} at {}", e.getClass().getName(), request.getMethod(), pattern, where(e));
-    return body(HttpStatus.INTERNAL_SERVER_ERROR, "Unexpected error");
+    return body(HttpStatus.INTERNAL_SERVER_ERROR, "UNEXPECTED", "Unexpected error");
   }
 
   /** First frames of our code: enough to find the bug, no message. */
@@ -85,11 +95,12 @@ public class ApiExceptionHandler {
     return frames + (root != e ? " (cause " + root.getClass().getName() + ")" : "");
   }
 
-  private static ResponseEntity<Map<String, Object>> body(HttpStatus status, String message) {
+  private static ResponseEntity<Map<String, Object>> body(HttpStatus status, String code, String message) {
     Map<String, Object> body = new LinkedHashMap<>();
     body.put("status", status.value());
     body.put("error", status.getReasonPhrase());
     body.put("message", message);
+    body.put("code", code);
     return ResponseEntity.status(status).body(body);
   }
 }

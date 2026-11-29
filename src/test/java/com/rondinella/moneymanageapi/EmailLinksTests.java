@@ -157,10 +157,12 @@ class EmailLinksTests {
     login(username, "new-password-1").andExpect(status().isOk());
     login(username, "password123").andExpect(status().isUnauthorized());
 
-    // single use
+    // single use; a code the web app turns into its own words, the English sentence for any other client
     reset(token, "new-password-2").andExpect(status().isBadRequest())
-        .andExpect(status().reason("This link is not valid or has expired"));
-    reset("not-a-token", "new-password-2").andExpect(status().isBadRequest());
+        .andExpect(jsonPath("$.code").value("LINK_INVALID"))
+        .andExpect(jsonPath("$.message").value("This link is not valid or has expired"));
+    reset("not-a-token", "new-password-2").andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("LINK_INVALID"));
     login(username, "new-password-1").andExpect(status().isOk());
   }
 
@@ -172,7 +174,7 @@ class EmailLinksTests {
     String token = mailedToken(email, RESET_LINK);
     jdbc.update("UPDATE email_tokens SET expires_at = now() - interval '1 minute' WHERE token_hash = ?",
         EmailLinks.hash(token));
-    reset(token, "new-password-1").andExpect(status().isBadRequest());
+    reset(token, "new-password-1").andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("LINK_INVALID"));
   }
 
   @Test

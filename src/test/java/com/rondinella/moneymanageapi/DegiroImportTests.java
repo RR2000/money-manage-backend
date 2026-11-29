@@ -146,10 +146,14 @@ class DegiroImportTests {
   void aFileThatIsNotDegiroIsRefused() throws Exception {
     Account a = register();
     mvc.perform(post("/api/brokers/transactions/upload").header("Authorization", a.auth()).contentType("text/csv")
-        .content(DegiroFiles.ACCOUNT_IT)).andExpect(status().isBadRequest());
+        .content(DegiroFiles.ACCOUNT_IT)).andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("CSV_UNREADABLE"));
+    mvc.perform(post("/api/brokers/transactions/upload").header("Authorization", a.auth()).contentType("text/csv")
+        .content(" ")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("CSV_EMPTY"));
     mvc.perform(multipart("/api/banks/transactions/{bank}/upload", "Degiro")
             .file(new MockMultipartFile("multipartFile", "x.csv", "text/csv", "a,b\n1,2\n".getBytes()))
             .header("Authorization", a.auth()))
-        .andExpect(status().isBadRequest());
+        .andExpect(status().isBadRequest())
+        .andExpect(jsonPath("$.code").value("FILE_UNREADABLE")).andExpect(jsonPath("$.bank").value("Degiro"));
   }
 }

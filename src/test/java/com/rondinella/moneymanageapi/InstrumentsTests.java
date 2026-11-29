@@ -274,9 +274,16 @@ class InstrumentsTests {
 
     mvc.perform(post("/api/instruments/{isin}/prices", isin).header("Authorization", auth).contentType("text/csv")
             .content("2024-01-01,10\nnot a line\n"))
-        .andExpect(status().isBadRequest()).andExpect(status().reason(containsString("Line 2")));
+        .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("CSV_LINE_INVALID"))
+        .andExpect(jsonPath("$.line").value(2)).andExpect(jsonPath("$.message", containsString("Line 2")));
+    mvc.perform(post("/api/instruments/{isin}/prices", isin).header("Authorization", auth).contentType("text/csv")
+            .content(" \n")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("CSV_EMPTY"));
+    mvc.perform(post("/api/instruments/{isin}/prices", isin).header("Authorization", auth).contentType("text/csv")
+            .content("Data;Prezzo\n")).andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("CSV_NO_PRICES"));
+    mvc.perform(post("/api/instruments/{isin}/prices", "XX0000000000").header("Authorization", auth).contentType("text/csv")
+            .content(csv)).andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("ISIN_NOT_FOUND"));
     mvc.perform(get("/api/instruments/preview").param("symbol", "IWDA.AMS").header("Authorization", auth))
-        .andExpect(status().isConflict());
+        .andExpect(status().isConflict()).andExpect(jsonPath("$.code").value("PRICES_OFF"));
     verify(alphaVantage, never()).search(anyString());
   }
 }
