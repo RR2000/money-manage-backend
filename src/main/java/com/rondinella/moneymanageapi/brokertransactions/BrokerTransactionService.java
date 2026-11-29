@@ -1,13 +1,13 @@
 package com.rondinella.moneymanageapi.brokertransactions;
 
 import com.rondinella.moneymanageapi.banktransactions.BankTransactionService;
+import com.rondinella.moneymanageapi.common.ApiError;
 import com.rondinella.moneymanageapi.common.Utils;
 import com.rondinella.moneymanageapi.common.dtos.GraphPointsDto;
 import com.rondinella.moneymanageapi.stocks.Stock;
 import com.rondinella.moneymanageapi.stocks.StockPrices;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 import java.sql.Timestamp;
@@ -138,7 +138,7 @@ public class BrokerTransactionService {
 
   public List<BrokerTransaction> addTransactionsFromCsv(String csvData, BrokerName bankName) {
     if (csvData == null || csvData.isBlank()) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "The CSV is empty");
+      throw new ApiError(HttpStatus.BAD_REQUEST, "CSV_EMPTY", "The CSV is empty");
     }
     try {
       return switch (bankName) {
@@ -147,7 +147,7 @@ public class BrokerTransactionService {
       };
     } catch (Exception e) {
       // unreadable file or not a Degiro export: the user's fault, not a server error (and no detail of the rows)
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot read the " + bankName + " CSV", e);
+      throw new ApiError(HttpStatus.BAD_REQUEST, "CSV_UNREADABLE", "Cannot read the " + bankName + " CSV", e);
     }
   }
 

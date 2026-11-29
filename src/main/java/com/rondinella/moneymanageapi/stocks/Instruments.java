@@ -2,11 +2,11 @@ package com.rondinella.moneymanageapi.stocks;
 
 import com.rondinella.moneymanageapi.brokertransactions.BrokerTransaction;
 import com.rondinella.moneymanageapi.brokertransactions.BrokerTransactionRepository;
+import com.rondinella.moneymanageapi.common.ApiError;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
 import java.math.BigDecimal;
@@ -153,11 +153,12 @@ public class Instruments {
   public int importCsv(String isin, String csv) {
     requireOwn(isin);
     if (csv == null || csv.isBlank()) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Il file e' vuoto");
+      throw new ApiError(HttpStatus.BAD_REQUEST, "CSV_EMPTY", "The file is empty");
     }
     String[] lines = csv.split("\\r?\\n");
     if (lines.length > MAX_CSV_LINES) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Al massimo " + MAX_CSV_LINES + " righe");
+      throw new ApiError(HttpStatus.BAD_REQUEST, "CSV_TOO_MANY_LINES", "At most " + MAX_CSV_LINES + " lines",
+          Map.of("max", MAX_CSV_LINES));
     }
     TreeMap<LocalDate, BigDecimal> byDate = new TreeMap<>();
     for (int i = 0; i < lines.length; i++) {
@@ -172,13 +173,13 @@ public class Instruments {
         if (i == 0) {
           continue; // header
         }
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST,
-            "Line " + (i + 1) + " is not valid: a date and a price are needed (e.g. 2024-01-31,80.5)");
+        throw new ApiError(HttpStatus.BAD_REQUEST, "CSV_LINE_INVALID",
+            "Line " + (i + 1) + " is not valid: a date and a price are needed (e.g. 2024-01-31,80.5)", Map.of("line", i + 1));
       }
       byDate.put(date, price);
     }
     if (byDate.isEmpty()) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "No prices in the file");
+      throw new ApiError(HttpStatus.BAD_REQUEST, "CSV_NO_PRICES", "No prices in the file");
     }
     Currency eur = SymbolResolver.INVESTMENT_CURRENCY;
     transaction.executeWithoutResult(status -> {
@@ -194,7 +195,7 @@ public class Instruments {
 
   private Fetched fetch(String symbol) {
     if (!alphaVantage.enabled()) {
-      throw new ResponseStatusException(HttpStatus.CONFLICT, "Alpha Vantage is not configured: import the prices from a CSV");
+      throw new ApiError(HttpStatus.CONFLICT, "PRICES_OFF", "Alpha Vantage is not configured: import the prices from a CSV");
     }
     String key = symbol.toUpperCase(Locale.ROOT);
     Fetched cached = previews.get(key);
@@ -217,23 +218,24 @@ public class Instruments {
       previews.put(key, fetched);
       return fetched;
     } catch (IOException e) {
-      String message = e.getMessage() != null && e.getMessage().contains("limit")
-          ? "Alpha Vantage daily limit reached: try again tomorrow or import a CSV"
-          : "Alpha Vantage has no prices for this symbol";
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, message);
+      if (e.getMessage() != null && e.getMessage().contains("limit")) {
+        throw new ApiError(HttpStatus.NOT_FOUND, "PRICES_LIMIT",
+            "Alpha Vantage daily limit reached: try again tomorrow or import a CSV");
+      }
+      throw new ApiError(HttpStatus.NOT_FOUND, "SYMBOL_NO_PRICES", "Alpha Vantage has no prices for this symbol");
     }
   }
 
   private void requireOwn(String isin) {
     if (isin == null || !transactions.findDistinctIsin().contains(isin)) {
-      throw new ResponseStatusException(HttpStatus.NOT_FOUND, "No investment with this ISIN");
+      throw new ApiError(HttpStatus.NOT_FOUND, "ISIN_NOT_FOUND", "No investment with this ISIN");
     }
   }
 
   private static String validSymbol(String symbol) {
     String s = symbol == null ? "" : symbol.trim();
     if (!SYMBOL.matcher(s).matches()) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Symbol not valid (e.g. IWDA.AMS)");
+      throw new ApiError(HttpStatus.BAD_REQUEST, "SYMBOL_INVALID", "Symbol not valid (e.g. IWDA.AMS)");
     }
     return s.toUpperCase(Locale.ROOT);
   }

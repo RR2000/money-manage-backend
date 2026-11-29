@@ -1,11 +1,11 @@
 package com.rondinella.moneymanageapi.banktransactions;
 
 import com.rondinella.moneymanageapi.banktransactions.BankTransactionService.BankName;
+import com.rondinella.moneymanageapi.common.ApiError;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
 import org.springframework.web.multipart.MultipartFile;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.math.BigDecimal;
 
@@ -26,7 +26,7 @@ public class BankTransactionsController {
   @PostMapping("/accounts/{accountName}/balance")
   public ResponseEntity<?> computeCumulativeAmount(@PathVariable String accountName, @RequestBody TodayBalance body) {
     if (body == null || body.amountToday() == null) {
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "amountToday is required");
+      throw new ApiError(HttpStatus.BAD_REQUEST, "AMOUNT_REQUIRED", "amountToday is required");
     }
     return new ResponseEntity<>(bankTransactionService.computeCumulativeAmount(accountName, body.amountToday()), HttpStatus.OK);
   }

@@ -4,6 +4,7 @@ import com.opencsv.CSVReader;
 import com.opencsv.exceptions.CsvValidationException;
 import com.rondinella.moneymanageapi.brokertransactions.DegiroCsv;
 import com.rondinella.moneymanageapi.categories.Categorizer;
+import com.rondinella.moneymanageapi.common.ApiError;
 import com.rondinella.moneymanageapi.common.Utils;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -255,7 +256,8 @@ public class BankTransactionService {
       return addTransactions(bankTransactionDtos, BankTransaction.Source.FILE);
     } catch (Exception e) {
       // unreadable file or a format that does not match the bank: the user's fault, not a server error
-      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "Cannot read the " + bankName + " file: " + e.getMessage(), e);
+      throw new ApiError(HttpStatus.BAD_REQUEST, "FILE_UNREADABLE", "Cannot read the " + bankName + " file: " + e.getMessage(),
+          Map.of("bank", bankName.name()), e);
     }
   }
 }

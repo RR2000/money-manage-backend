@@ -264,7 +264,13 @@ The database user must be able to create schemas in its database (one schema per
   usernames that do not exist);
   at most 30 registrations every 15 minutes for the whole site. The reverse proxy also limits per address.
 - Errors: unexpected ones answer "Unexpected error" and are logged with the exception class and the endpoint,
-  never with their message (it can hold amounts or descriptions); SQL errors are not logged.
+  never with their message (it can hold amounts or descriptions); SQL errors are not logged. The errors of the
+  handler (`NOT_FOUND`, `DATA_CONFLICT`, `BAD_PARAMETER`, `BAD_BODY`, `FILE_TOO_LARGE`, `UNEXPECTED`), of the reset
+  link (`LINK_INVALID`), of the imports (`FILE_UNREADABLE` with `bank`, `CSV_EMPTY`, `CSV_UNREADABLE`,
+  `AMOUNT_REQUIRED`) and of the investments page (`CSV_TOO_MANY_LINES` with `max`, `CSV_LINE_INVALID` with `line`,
+  `CSV_NO_PRICES`, `ISIN_NOT_FOUND`, `SYMBOL_INVALID`, `SYMBOL_NO_PRICES`, `PRICES_LIMIT`, `PRICES_OFF`) carry a
+  `code` next to the English `message`: the web app shows its own words for the code, the message only for a code
+  it does not know.
 - Password reset by email: on only when all the SMTP variables, `MAIL_FROM` and `MONEY_WEB_URL` are set (otherwise
   the endpoints answer 404 and the web app hides it). The request always answers 202, whether an account has the
   email or not, and the mail leaves in the background (same timing). The link holds 32 random bytes, the database

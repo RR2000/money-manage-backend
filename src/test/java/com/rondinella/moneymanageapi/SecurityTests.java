@@ -271,6 +271,7 @@ class SecurityTests {
     mvc.perform(get("/api/realestate/{id}", 424242).header("Authorization", auth))
         .andExpect(status().isNotFound())
         .andExpect(jsonPath("$.message").value("Not found"))
+        .andExpect(jsonPath("$.code").value("NOT_FOUND"))
         .andExpect(content().string(not(containsString("424242"))));
     mvc.perform(post("/api/brokers/transactions/upload").header("Authorization", auth).contentType("text/csv")
             .content("a,b\nSECRET-ROW-31337,1\n"))
@@ -279,7 +280,7 @@ class SecurityTests {
         .andExpect(content().string(not(containsString("Exception"))));
     mvc.perform(post("/api/banks/transactions/accounts/{a}/balance", "x").header("Authorization", auth)
             .contentType(MediaType.APPLICATION_JSON).content("{}"))
-        .andExpect(status().isBadRequest());
+        .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("AMOUNT_REQUIRED"));
     // the old way, with the amount in the URL, is gone
     mvc.perform(get("/api/banks/transactions/accounts/{a}/computeCumulativeAmount/{v}", "x", "123.45")
         .header("Authorization", auth)).andExpect(status().is4xxClientError());

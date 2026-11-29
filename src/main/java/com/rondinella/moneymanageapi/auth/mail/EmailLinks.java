@@ -3,6 +3,7 @@ package com.rondinella.moneymanageapi.auth.mail;
 import com.rondinella.moneymanageapi.auth.LoginThrottle;
 import com.rondinella.moneymanageapi.auth.User;
 import com.rondinella.moneymanageapi.auth.UserRepository;
+import com.rondinella.moneymanageapi.common.ApiError;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -285,10 +286,12 @@ public class EmailLinks {
     }
   }
 
-  /** The link is unknown, already used or expired: one answer for the three. */
-  static final class AuthLinkException extends ResponseStatusException {
+  /** The link is unknown, already used or expired: one answer for the three, code LINK_INVALID. */
+  static final class AuthLinkException extends ApiError {
+    static final String CODE = "LINK_INVALID";
+
     AuthLinkException() {
-      super(HttpStatus.BAD_REQUEST, "This link is not valid or has expired");
+      super(HttpStatus.BAD_REQUEST, CODE, "This link is not valid or has expired");
     }
   }
 }
