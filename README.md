@@ -214,8 +214,9 @@ and tick "sample data", or leave it empty and upload your own files. Every accou
   (Zitadel), checked by token introspection with this app's API application. Accepted when the token is active, for
   the provider's project `MONEY_API_PROJECT_ID`, with the role `api.read` or `api.write`, and stands for an account
   linked to the provider ("Link to raoulrondinella.dev": the token's `sub`, or for a machine user the user metadata
-  `acts_for`). The request then runs as that account, like after a login. `api.read` allows only GET and HEAD
-  (else 403 `API_READ_ONLY`). Never with a token, whatever the role (403 `API_SESSION_ONLY`): everything under
+  `acts_for`). The request then runs as that account, like after a login. `api.read` allows only GET and HEAD,
+  plus the movements searches that take their query in a POST body (`POST /api/money-accounts/movements`,
+  `POST /api/money-accounts/{id}/movements`); anything else 403 `API_READ_ONLY`. Never with a token, whatever the role (403 `API_SESSION_ONLY`): everything under
   `/api/account` except `GET /api/account` (email, single sign-on link), starting or removing a bank connection
   (`POST /api/banking/links`, `DELETE /api/banking/links/{id}`). No role: 403 `API_NO_ROLE`; no linked account: 403
   `API_NO_ACCOUNT`; a token that is expired, revoked, of a deactivated user, unknown or for another project: the usual

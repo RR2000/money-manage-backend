@@ -26,6 +26,14 @@ class ApiTokenRulesTests {
     assertEquals(Optional.of("API_READ_ONLY"), read("DELETE", "/api/realestate/1"));
     assertEquals(Optional.of("API_READ_ONLY"), read("PATCH", "/api/categories/1"));
     assertEquals(Optional.of("API_READ_ONLY"), read("POST", "/api/banking/sync"));
+    // searches with the query in the body: read
+    assertEquals(Optional.empty(), read("POST", "/api/money-accounts/movements"));
+    assertEquals(Optional.empty(), read("POST", "/api/money-accounts/abc123/movements"));
+    // but nothing else under them
+    assertEquals(Optional.of("API_READ_ONLY"), read("POST", "/api/money-accounts/delete"));
+    assertEquals(Optional.of("API_READ_ONLY"), read("PUT", "/api/money-accounts/movements"));
+    assertEquals(Optional.of("API_READ_ONLY"), read("DELETE", "/api/money-accounts/abc123/movements"));
+    assertEquals(Optional.of("API_READ_ONLY"), read("POST", "/api/money-accounts/abc123/movements/x"));
   }
 
   @Test

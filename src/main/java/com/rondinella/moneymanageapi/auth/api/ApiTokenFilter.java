@@ -36,7 +36,8 @@ import java.util.Optional;
  *   <li>API_NO_ROLE (403): no role of the project;</li>
  *   <li>API_NO_ACCOUNT (403): no account here is linked to that person;</li>
  *   <li>API_SESSION_ONLY (403): what only a logged-in person may do ({@link #SESSION_ONLY}), whatever the role;</li>
- *   <li>API_READ_ONLY (403): anything but GET and HEAD with only {@value #READ}.</li>
+ *   <li>API_READ_ONLY (403): anything but GET and HEAD with only {@value #READ}, except the searches that take their
+ *   query in a POST body and change nothing ({@link #READ_ONLY_POSTS}).</li>
  * </ul>
  * Never logs a token or its hash.
  */
@@ -62,6 +63,14 @@ public class ApiTokenFilter extends OncePerRequestFilter {
       new Rule(HttpMethod.POST, "/api/banking/links"),
       new Rule(HttpMethod.DELETE, "/api/banking/links/**"));
 
+  /**
+   * POSTs that only read: searches with their query in the body (the movements' text, filters and paging), allowed with
+   * {@value #READ}. Only endpoints that change nothing go here.
+   */
+  private static final List<String> READ_ONLY_POSTS = List.of(
+      "/api/money-accounts/movements",
+      "/api/money-accounts/*/movements");
+
   private static final AntPathMatcher PATHS = new AntPathMatcher();
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -83,7 +92,9 @@ public class ApiTokenFilter extends OncePerRequestFilter {
     if (sessionOnly) {
       return Optional.of(SESSION_ONLY);
     }
-    if (!write && !isRead(method)) {
+    boolean readOnlyPost = HttpMethod.POST.matches(method)
+        && READ_ONLY_POSTS.stream().anyMatch(p -> PATHS.match(p, path));
+    if (!write && !isRead(method) && !readOnlyPost) {
       return Optional.of(READ_ONLY);
     }
     return Optional.empty();
