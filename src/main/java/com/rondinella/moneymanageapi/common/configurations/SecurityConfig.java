@@ -1,6 +1,10 @@
 package com.rondinella.moneymanageapi.common.configurations;
 
 import com.rondinella.moneymanageapi.auth.AuthService;
+import com.rondinella.moneymanageapi.auth.UserRepository;
+import com.rondinella.moneymanageapi.auth.api.ApiAccessSettings;
+import com.rondinella.moneymanageapi.auth.api.ApiTokenFilter;
+import com.rondinella.moneymanageapi.auth.api.TokenIntrospection;
 import com.rondinella.moneymanageapi.auth.github.GitHubLogin;
 import com.rondinella.moneymanageapi.auth.github.GitHubUserService;
 import com.rondinella.moneymanageapi.demo.DemoGuard;
@@ -53,7 +57,10 @@ public class SecurityConfig {
                                                  OidcAccounts oidcAccounts,
                                                  OidcLinks oidcLinks,
                                                  AuthService authService,
-                                                 DemoSettings demo) throws Exception {
+                                                 DemoSettings demo,
+                                                 ApiAccessSettings api,
+                                                 TokenIntrospection introspection,
+                                                 UserRepository users) throws Exception {
     http
         .cors(cors -> cors.configurationSource(corsConfigurationSource))
         // Stateless token API: CSRF tokens are not applicable to the JSON
@@ -75,6 +82,8 @@ public class SecurityConfig {
         .exceptionHandling(e -> e.authenticationEntryPoint(new HttpStatusEntryPoint(HttpStatus.UNAUTHORIZED)))
         .authenticationProvider(authenticationProvider)
         .addFilterBefore(jwtAuthenticationFilter, UsernamePasswordAuthenticationFilter.class)
+        // not one of our login tokens: a token of the site's identity provider (API access, ApiTokenFilter)
+        .addFilterAfter(new ApiTokenFilter(api, introspection, users), JwtAuthenticationFilter.class)
         // after the token: what a demo sandbox cannot do (bank, mail, sign-on, market prices, big files)
         .addFilterAfter(new DemoGuard(demo), UsernamePasswordAuthenticationFilter.class);
     // GitHub (not with AUTH_MODE=oidc) and the site's OpenID provider (AUTH_MODE both or oidc, OidcLogin) send the
