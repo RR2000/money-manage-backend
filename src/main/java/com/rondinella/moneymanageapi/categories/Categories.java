@@ -109,7 +109,8 @@ public class Categories {
   /** movements without a category, of every account */
   @Transactional(readOnly = true)
   public long uncategorized() {
-    return em.createQuery("SELECT count(t) FROM BankTransaction t WHERE t.categoryId IS NULL", Long.class)
+    // internal transfers and the rows of derived savings accounts need no category
+    return em.createQuery("SELECT count(t) FROM BankTransaction t WHERE t.categoryId IS NULL AND t.internalTransfer = false AND t.source <> com.rondinella.moneymanageapi.banktransactions.BankTransaction.Source.DERIVED", Long.class)
         .getSingleResult();
   }
 
@@ -173,8 +174,9 @@ public class Categories {
   @Transactional
   public Applied apply(boolean dryRun) {
     List<CategoryRule> ordered = Rules.ordered(rules.findAll());
-    List<BankTransaction> rows = em.createQuery("SELECT t FROM BankTransaction t WHERE t.categorySource IS NULL "
-        + "OR t.categorySource <> :manual", BankTransaction.class)
+    List<BankTransaction> rows = em.createQuery("SELECT t FROM BankTransaction t WHERE (t.categorySource IS NULL "
+        + "OR t.categorySource <> :manual) AND t.source <> com.rondinella.moneymanageapi.banktransactions."
+        + "BankTransaction.Source.DERIVED", BankTransaction.class)
         .setParameter("manual", BankTransaction.CategorySource.MANUAL).getResultList();
     int categorized = 0;
     int changed = 0;

@@ -146,7 +146,8 @@ public class FixedCosts {
       }
     }
     Timestamp first = em.createQuery("SELECT min(t.datetime) FROM BankTransaction t", Timestamp.class).getSingleResult();
-    long uncategorized = em.createQuery("SELECT count(t) FROM BankTransaction t WHERE t.categoryId IS NULL", Long.class)
+    long uncategorized = em.createQuery("SELECT count(t) FROM BankTransaction t WHERE t.categoryId IS NULL AND t.internalTransfer = false AND t.source <> com.rondinella.moneymanageapi.banktransactions.BankTransaction.Source.DERIVED",
+            Long.class)
         .getSingleResult();
     Map<Long, String> patterns = new HashMap<>();
     rulesOf.values().forEach(list -> list.forEach(r -> patterns.put(r.getId(), r.getPattern())));

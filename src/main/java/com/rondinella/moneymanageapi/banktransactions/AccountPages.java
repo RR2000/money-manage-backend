@@ -40,10 +40,15 @@ public class AccountPages {
                        boolean linked) {
   }
 
-  /** a movement with its account (and the id of its page) and its category (null: none) */
+  /**
+   * a movement with its account (and the id of its page) and its category (null: none); internalTransfer: a move
+   * between two own accounts (derived savings); derivedKind: what a row of a derived savings account is (INTEREST is an
+   * estimate)
+   */
   public record Movement(long id, Timestamp datetime, String description, BigDecimal amount, String currency,
                          BankTransaction.Source source, BigDecimal balance, String accountId, String account,
-                         Long categoryId, String category, BankTransaction.CategorySource categorySource) {
+                         Long categoryId, String category, BankTransaction.CategorySource categorySource,
+                         boolean internalTransfer, BankTransaction.DerivedKind derivedKind) {
   }
 
   public record Page(List<Movement> items, boolean hasMore) {
@@ -54,7 +59,8 @@ public class AccountPages {
 
   /** A movement of any account, with the account it belongs to and the id of its page. */
   public record Latest(long id, String accountId, String account, Timestamp datetime, String description,
-                       BigDecimal amount, String currency, BankTransaction.Source source) {
+                       BigDecimal amount, String currency, BankTransaction.Source source,
+                       BankTransaction.DerivedKind derivedKind) {
   }
 
   static final int MAX_LIMIT = 200;
@@ -106,7 +112,8 @@ public class AccountPages {
     Timestamp to = Timestamp.valueOf(month.plusMonths(1).atDay(1).atStartOfDay());
     Object[] sums = em.createQuery("SELECT coalesce(sum(CASE WHEN t.amount > 0 THEN t.amount ELSE 0 END), 0), "
             + "coalesce(sum(CASE WHEN t.amount < 0 THEN t.amount ELSE 0 END), 0) FROM BankTransaction t "
-            + "WHERE t.account = :a AND t.datetime >= :from AND t.datetime < :to", Object[].class)
+            + "WHERE t.account = :a AND t.datetime >= :from AND t.datetime < :to AND t.internalTransfer = false",
+            Object[].class)
         .setParameter("a", name).setParameter("from", from).setParameter("to", to).getSingleResult();
     return new Detail(id, name, summary.currency(), summary.balance(), balanceDate, (BigDecimal) sums[0], (BigDecimal) sums[1],
         summary.rows(), summary.firstDate(), summary.lastDate(), summary.linked());
@@ -140,7 +147,7 @@ public class AccountPages {
       jpql.append(" AND t.amount < 0");
     }
     if (uncategorized) {
-      jpql.append(" AND t.categoryId IS NULL");
+      jpql.append(" AND t.categoryId IS NULL AND t.internalTransfer = false AND t.source <> :derived");
     }
     String text = q == null ? "" : q.strip();
     BigDecimal number = parseAmount(text);
@@ -152,6 +159,9 @@ public class AccountPages {
     TypedQuery<BankTransaction> query = em.createQuery(jpql.toString(), BankTransaction.class);
     if (name != null) {
       query.setParameter("a", name);
+    }
+    if (uncategorized) {
+      query.setParameter("derived", BankTransaction.Source.DERIVED);
     }
     if (!text.isEmpty()) {
       query.setParameter("q", "%" + likeEscape(text.toLowerCase(Locale.ROOT)) + "%");
@@ -172,7 +182,8 @@ public class AccountPages {
           : currencies.getOrDefault(t.getAccount(), "EUR");
       items.add(new Movement(t.getId(), t.getDatetime(), t.getDescription(), t.getAmount(), currency, t.getSource(),
           t.getCumulativeAmount(), idOf(t.getAccount()), t.getAccount(), t.getCategoryId(),
-          t.getCategoryId() == null ? null : categories.get(t.getCategoryId()), t.getCategorySource()));
+          t.getCategoryId() == null ? null : categories.get(t.getCategoryId()), t.getCategorySource(),
+          t.isInternalTransfer(), t.getDerivedKind()));
     }
     return new Page(items, rows.size() > size);
   }
@@ -197,7 +208,7 @@ public class AccountPages {
     Map<String, String> currencies = currencies(rows);
     return rows.stream().map(t -> new Latest(t.getId(), idOf(t.getAccount()), t.getAccount(), t.getDatetime(),
         t.getDescription(), t.getAmount(), t.getCurrency() != null ? t.getCurrency()
-        : currencies.getOrDefault(t.getAccount(), "EUR"), t.getSource())).toList();
+        : currencies.getOrDefault(t.getAccount(), "EUR"), t.getSource(), t.getDerivedKind())).toList();
   }
 
   /** an amount typed in the search box, with a decimal comma or dot; null if it is not a number */

@@ -8,6 +8,8 @@ import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
+import jakarta.persistence.EntityManager;
+
 import java.math.BigDecimal;
 import java.sql.Timestamp;
 import java.time.LocalDate;
@@ -34,7 +36,8 @@ public class MoneyAccounts {
    * page (a hash of the name, see {@link AccountPages#idOf}), the last known balance and its currency (the most used).
    */
   public record Summary(String name, long rows, long fileRows, long manualRows, long bankRows, LocalDate firstDate,
-                       LocalDate lastDate, boolean linked, String id, BigDecimal balance, String currency) {
+                       LocalDate lastDate, boolean linked, String id, BigDecimal balance, String currency,
+                       boolean derived) {
   }
 
   public record Deleted(String name, long rows) {
@@ -44,9 +47,12 @@ public class MoneyAccounts {
   private final DailyBalanceRepository dailyBalances;
   private final BankLinkAccountRepository bankAccounts;
   private final TransactionTemplate transaction;
+  private final EntityManager em;
 
   public MoneyAccounts(BankTransactionRepository transactions, DailyBalanceRepository dailyBalances,
-                       BankLinkAccountRepository bankAccounts, PlatformTransactionManager transactionManager) {
+                       BankLinkAccountRepository bankAccounts, PlatformTransactionManager transactionManager,
+                       EntityManager em) {
+    this.em = em;
     this.transactions = transactions;
     this.dailyBalances = dailyBalances;
     this.bankAccounts = bankAccounts;
@@ -59,12 +65,13 @@ public class MoneyAccounts {
     Map<String, Timestamp[]> days = new HashMap<>();
     for (Object[] row : transactions.countByAccountAndSource()) {
       String name = (String) row[0];
-      long[] c = counts.computeIfAbsent(name, k -> new long[3]);
+      long[] c = counts.computeIfAbsent(name, k -> new long[4]);
       long n = ((Number) row[2]).longValue();
       switch ((BankTransaction.Source) row[1]) {
         case FILE -> c[0] += n;
         case MANUAL -> c[1] += n;
         case BANK -> c[2] += n;
+        case DERIVED -> c[3] += n;
       }
       Timestamp[] d = days.computeIfAbsent(name, k -> new Timestamp[2]);
       Timestamp first = (Timestamp) row[3];
@@ -82,9 +89,10 @@ public class MoneyAccounts {
       // ordered by count: the first currency of an account is its most used
       currencies.putIfAbsent((String) row[0], (String) row[1]);
     }
-    counts.forEach((name, c) -> result.add(new Summary(name, c[0] + c[1] + c[2], c[0], c[1], c[2],
+    Set<String> derived = derived();
+    counts.forEach((name, c) -> result.add(new Summary(name, c[0] + c[1] + c[2] + c[3], c[0], c[1], c[2],
         day(days.get(name)[0]), day(days.get(name)[1]), linked.contains(name), AccountPages.idOf(name),
-        balance(name), currencies.getOrDefault(name, "EUR"))));
+        balance(name), currencies.getOrDefault(name, "EUR"), derived.contains(name))));
     result.sort(Comparator.comparing(Summary::name, String.CASE_INSENSITIVE_ORDER).thenComparing(Summary::name));
     return result;
   }
@@ -103,6 +111,11 @@ public class MoneyAccounts {
     if (linked().contains(name)) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "ACCOUNT_LINKED");
     }
+    // a derived savings account goes from its own settings; the source of one stays while the derived one is there
+    if (derived().contains(name) || em.createQuery("SELECT count(d) FROM DerivedAccount d WHERE d.sourceAccount = :a",
+        Long.class).setParameter("a", name).getSingleResult() > 0) {
+      throw new ResponseStatusException(HttpStatus.CONFLICT, "ACCOUNT_DERIVED");
+    }
     return transaction.execute(status -> {
       int rows = transactions.deleteAllOfAccount(name);
       if (rows == 0) {
@@ -111,6 +124,11 @@ public class MoneyAccounts {
       dailyBalances.deleteAllOfAccount(name);
       return new Deleted(name, rows);
     });
+  }
+
+  /** the names of the derived savings accounts (their rows are written by DerivedAccounts) */
+  private Set<String> derived() {
+    return new java.util.HashSet<>(em.createQuery("SELECT d.name FROM DerivedAccount d", String.class).getResultList());
   }
 
   private Set<String> linked() {
