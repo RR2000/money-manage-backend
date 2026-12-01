@@ -97,12 +97,61 @@ and tick "sample data", or leave it empty and upload your own files. Every accou
   `CASH` for money in another currency, `RECEIVABLE` for money lent, `OTHER`; `valuedOn`: the day of the estimate,
   optional, not in the future). Debts: `POST /api/assets/debts`, `PUT|DELETE /api/assets/debts/{id}` with
   `{"name","balance","currency","annualRate","monthlyPayment","endDate"}` (rate in percent, payment and end date
-  optional). Real estate: `GET|POST /api/realestate`, `GET|PUT|DELETE /api/realestate/{id}` with name, address, purchase
-  date and price, estimated value, monthly rent and expenses, currency. What is refused is a 400 with a code:
+  optional). Real estate: see below. What is refused is a 400 with a code:
   `NAME_REQUIRED`, `NAME_TOO_LONG` (200), `TEXT_TOO_LONG` (300), `AMOUNT_REQUIRED`, `AMOUNT_RANGE` (amounts 0 or more,
   at most two decimals and a thousand billion), `CURRENCY` (an ISO 4217 code), `KIND`, `RATE_RANGE` (0 to 100, three
   decimals), `DATE_IN_FUTURE`, `DATE_RANGE` (1900 to 100 years ahead), `TOO_MANY` (500 of a type); an id that is not
-  there is a 404.
+  there is a 404. A property in the list has `currentEstimatedValue` (its value today), `ownedValue` (times the share
+  owned: this goes in the totals) and `valueKind` (where the value comes from).
+- **Real estate and its value over time**: `GET|POST /api/realestate`, `GET|PUT|DELETE /api/realestate/{id}` with name,
+  address, purchase date and price, monthly rent and expenses, currency and the cadastral data, all optional:
+  `municipality`, `municipalityCode` (codice catastale, a letter and three digits), `cadastralSheet`, `cadastralParcel`,
+  `cadastralSubunit` (foglio, particella, subalterno), `cadastralCategory` (e.g. `A/3`), `cadastralClass`,
+  `cadastralRooms` (vani, in halves), `cadastralSurfaceM2` and `surfaceExclUncoveredM2`, `cadastralIncome` (rendita),
+  `ownershipPercent` (the share owned, empty = all: the net worth and the totals count the value times the share),
+  `floor` (text), `yearBuilt`. `currentEstimatedValue` is optional: given and different from today's value, it becomes a
+  valuation of today; a new property needs it or a purchase price. Refused: `MUNICIPALITY_CODE`, `CADASTRAL_ID`,
+  `CADASTRAL_CATEGORY`, `ROOMS_RANGE`, `SURFACE_RANGE`, `SHARE_RANGE`, `YEAR_RANGE`.
+  - **The value of a day** is a step function (never interpolated) over these points: the purchase price on the
+    purchase date (`PURCHASE`), the user's valuations (`MANUAL`, `POST /api/realestate/{id}/valuations`
+    `{"valuedOn","value","note"}`, one per day, `DELETE .../valuations/{vid}`) and the estimate (`ESTIMATE`) on every day
+    something it depends on changes. On one day a valuation wins over the purchase price, which wins over the estimate;
+    a day takes the latest point on or before it, before the first point the first one; before the purchase date the
+    property does not count. The net worth (`/api/net-worth`) and the assets use this value.
+  - **The estimate** (an estimate, not an appraisal): surface x OMI base x the merit coefficients. The OMI base is the
+    middle of the band (min and max EUR/m2) of the semester, entered by the user from the Agenzia delle Entrate
+    consultation (https://www1.agenziaentrate.gov.it/servizi/Consultazione/ricerca.htm, or the map at
+    https://www1.agenziaentrate.gov.it/servizi/geopoi_omi/index.php): `PUT|DELETE /api/realestate/{id}/omi/{year}/{half}`
+    `{"minPerM2","maxPerM2","zone"}` (half 1 = January to June; `SEMESTER`, `OMI_RANGE`). The quotes are not fetched:
+    the public consultation has no API, and the bulk data (CC BY 4.0) needs a login to the Agency's reserved area.
+    A day uses the quote of the latest semester that started on or before it, so past semesters can be filled in to
+    rebuild the past. The range of the estimate uses the minimum and the maximum of the band.
+  - **The coefficients** (`GET /api/realestate/coefficients`, options and default factors, documented in
+    `RealEstateCoefficients`): energy class (E = 1, A4 1.15 ... G 0.95), condition (OMI quotes are for normal
+    condition: fair = 1, to renovate 0.80 ... new 1.15), floor and lift (ground 0.90 ... top floor with lift 1.05),
+    exposure and light (0.95 to 1.06), building age and quality (0.90 to 1.10), extras that multiply (garage 1.05,
+    parking 1.03, cellar 1.02, balcony 1.02, terrace 1.04, garden 1.04; the cadastral surface already counts the
+    balconies and cellar of the unit). An option not set is 1. Own factors per property: `PUT /api/realestate/{id}/factors`
+    `[{"coefficient","option","factor"}]` (the whole list; 0.5 to 1.5; `OPTION`, `FACTOR_RANGE`).
+    `POST /api/realestate/estimate` estimates what is given (surface, band, options, own factors) and saves nothing.
+  - **Changes over time**: what the property is like from a day on, `POST /api/realestate/{id}/changes`,
+    `PUT|DELETE .../changes/{cid}` with `{"effectiveOn","note","surfaceM2","energyClass","condition","floorLift",
+    "exposure","building","extras"}`: every field left out stays as before (`extras`: the whole list, `[]` for none).
+    One change per day (`CHANGE_DATE_TAKEN`), not in the future. Each change has costs, all fields optional:
+    `POST .../changes/{cid}/costs` `{"amount","paidOn","note"}` or `{"bankTransactionId"}` (a copy of that movement's
+    amount, day and description; the movement is not changed; `NOT_OUTGOING`, `ALREADY_LINKED`), `DELETE
+    .../costs/{costId}`. `GET .../changes/{cid}/candidates?before=365&after=90&min=1000` lists the outgoing movements
+    from `before` days before the change to `after` days after it, of at least `min` or with words of works on a home in
+    the description (ristrutturazione, 16-bis, bonifico parlante, ecobonus, superbonus, detrazione...), those first;
+    read only, at most 100.
+  - `GET /api/realestate/{id}/details` gives everything the page shows: the value today (`value`, `kind`,
+    `ownedValue`), today's estimate with its breakdown (base, surface, each factor, product, value, low, high), the
+    points of the value, the changes with their costs, what each added to the estimate on its day (`gain`, same quote
+    before and after) and what it cost (`spent` in the property's currency, `otherCosts`), the quotes, the valuations,
+    the own factors and the coefficients.
+  - **Migration** (tenant V11): every `current_estimated_value` became a `MIGRATED` valuation on the purchase date
+    (today when there is none), so every day of the net worth keeps the value it had. The one difference: a property
+    saved without a value (only possible before the checks) now counts its purchase price.
 - **Categories and fixed costs**: every movement can have a category (`GET|POST /api/categories`,
   `PUT|DELETE /api/categories/{id}` with `{"name","fixed"}`; `fixed`: a fixed cost, like rent, bills, insurance). Rules
   give it (`POST /api/categories/rules`, `PUT|DELETE /api/categories/rules/{id}` with

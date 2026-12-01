@@ -2,6 +2,8 @@ package com.rondinella.moneymanageapi.assets;
 
 import com.rondinella.moneymanageapi.realestate.RealEstate;
 import com.rondinella.moneymanageapi.realestate.RealEstateRepository;
+import com.rondinella.moneymanageapi.realestate.RealEstateService;
+import com.rondinella.moneymanageapi.realestate.RealEstateTimeline;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -21,8 +23,9 @@ import java.util.function.Function;
 /**
  * The assets page: real estate, other assets (a car, gold, money in another currency, a loan given) and debts, with
  * their totals today by currency (never converted). The rules of what counts on a day are the same as in the net
- * worth: real estate from its purchase date on, another asset from the day of its estimate on (on every day when the
- * day is not known), a debt with what is left today on every day (its past is not rebuilt).
+ * worth: real estate with the value of its timeline that day times the share owned ({@link RealEstateTimeline}, from
+ * its purchase date on), another asset from the day of its estimate on (on every day when the day is not known), a
+ * debt with what is left today on every day (its past is not rebuilt).
  */
 @Service
 public class Assets {
@@ -61,25 +64,40 @@ public class Assets {
   public record Total(String currency, BigDecimal realEstate, BigDecimal otherAssets, BigDecimal debts, BigDecimal net) {
   }
 
+  /**
+   * A property on the assets page: {@code currentEstimatedValue} is the value of the whole property today (null: it
+   * does not count today), {@code ownedValue} the part owned, {@code valueKind} where the value comes from (PURCHASE,
+   * MANUAL, MIGRATED, ESTIMATE).
+   */
+  public record RealEstateView(Long id, String name, String address, LocalDate purchaseDate, BigDecimal purchasePrice,
+                               BigDecimal currentEstimatedValue, BigDecimal monthlyRent, BigDecimal monthlyExpenses,
+                               String currency, BigDecimal ownershipPercent, BigDecimal ownedValue, String valueKind) {
+  }
+
   /** {@code totals}: euro first (always there), then the other currencies in alphabetical order */
-  public record Answer(String currency, LocalDate today, List<RealEstate> realEstates, List<OtherAssetView> otherAssets,
+  public record Answer(String currency, LocalDate today, List<RealEstateView> realEstates, List<OtherAssetView> otherAssets,
                        List<DebtView> debts, List<Total> totals) {
   }
 
   private final RealEstateRepository realEstates;
+  private final RealEstateService realEstateService;
   private final OtherAssetRepository others;
   private final DebtRepository debts;
 
-  public Assets(RealEstateRepository realEstates, OtherAssetRepository others, DebtRepository debts) {
+  public Assets(RealEstateRepository realEstates, RealEstateService realEstateService, OtherAssetRepository others,
+                DebtRepository debts) {
     this.realEstates = realEstates;
+    this.realEstateService = realEstateService;
     this.others = others;
     this.debts = debts;
   }
 
   @Transactional(readOnly = true)
   public Answer summary(LocalDate today) {
-    List<RealEstate> estates = realEstates.findAll().stream()
-        .sorted(byValue(RealEstate::getCurrentEstimatedValue).thenComparing(RealEstate::getId)).toList();
+    Map<Long, RealEstateTimeline> timelines = realEstateService.timelines();
+    List<RealEstateView> estates = realEstates.findAll().stream()
+        .map(e -> view(e, timelines.get(e.getId()), today))
+        .sorted(byValue(RealEstateView::ownedValue).thenComparing(RealEstateView::id)).toList();
     List<OtherAsset> owned = others.findAll().stream()
         .sorted(byValue(OtherAsset::getEstimatedValue).thenComparing(OtherAsset::getId)).toList();
     List<Debt> owed = debts.findAll().stream()
@@ -87,9 +105,9 @@ public class Assets {
 
     Map<String, BigDecimal[]> sums = new TreeMap<>();
     sums.put(EURO, zeros());
-    for (RealEstate estate : estates) {
-      if (counts(estate, today)) {
-        add(sums, currencyOf(estate.getCurrency()), 0, estate.getCurrentEstimatedValue());
+    for (RealEstateView estate : estates) {
+      if (estate.ownedValue() != null) {
+        add(sums, currencyOf(estate.currency()), 0, estate.ownedValue());
       }
     }
     for (OtherAsset asset : owned) {
@@ -183,10 +201,13 @@ public class Assets {
     debt.setEndDate(Checks.date(request.endDate(), today));
   }
 
-  /** real estate is in the total from its purchase date on (on every day without a date), when it has a value */
-  public static boolean counts(RealEstate estate, LocalDate day) {
-    return estate.getCurrentEstimatedValue() != null
-        && (estate.getPurchaseDate() == null || !estate.getPurchaseDate().isAfter(day));
+  private static RealEstateView view(RealEstate e, RealEstateTimeline timeline, LocalDate today) {
+    RealEstateTimeline.Point point = timeline == null ? null : timeline.pointOn(today);
+    BigDecimal value = point == null ? null : point.value();
+    return new RealEstateView(e.getId(), e.getName(), e.getAddress(), e.getPurchaseDate(), e.getPurchasePrice(), value,
+        e.getMonthlyRent(), e.getMonthlyExpenses(), e.getCurrency(), e.getOwnershipPercent(),
+        value == null ? null : RealEstateTimeline.owned(value, e.getOwnershipPercent()),
+        point == null ? null : point.kind());
   }
 
   /** another asset is in the total from the day of its estimate on (on every day without a date) */

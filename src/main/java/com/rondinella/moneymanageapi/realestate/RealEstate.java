@@ -4,7 +4,6 @@ import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
 import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
-import lombok.AllArgsConstructor;
 import lombok.Getter;
 import lombok.NoArgsConstructor;
 import lombok.Setter;
@@ -12,10 +11,13 @@ import lombok.Setter;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 
+/**
+ * A property of the user, with its cadastral data (all optional). {@link #currentEstimatedValue} is the value on the
+ * day of the last save, kept for reference: the value of a day comes from {@link RealEstateTimeline}.
+ */
 @Getter
 @Setter
 @Entity
-@AllArgsConstructor
 @NoArgsConstructor
 public class RealEstate {
   @Id
@@ -29,4 +31,18 @@ public class RealEstate {
   BigDecimal monthlyRent;
   BigDecimal monthlyExpenses;
   String currency;
+  String municipality;
+  String municipalityCode;
+  String cadastralSheet;
+  String cadastralParcel;
+  String cadastralSubunit;
+  String cadastralCategory;
+  String cadastralClass;
+  BigDecimal cadastralRooms;
+  BigDecimal cadastralSurfaceM2;
+  BigDecimal surfaceExclUncoveredM2;
+  BigDecimal cadastralIncome;
+  BigDecimal ownershipPercent;
+  String floor;
+  Integer yearBuilt;
 }
