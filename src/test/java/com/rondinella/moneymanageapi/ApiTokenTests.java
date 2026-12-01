@@ -91,6 +91,11 @@ class ApiTokenTests {
           .andExpect(jsonPath("$.apiAccess").value(true));
       mvc.perform(bearer(get("/api/categories"), token)).andExpect(status().isOk());
       mvc.perform(bearer(head("/api/account"), token)).andExpect(status().isOk());
+      // the movements search takes its query in a POST body: allowed to read
+      mvc.perform(bearer(post("/api/money-accounts/movements"), token)
+              .contentType(MediaType.APPLICATION_JSON).content("{\"limit\":5}"))
+          .andExpect(status().isOk())
+          .andExpect(jsonPath("$.items").isArray());
       refused(mvc.perform(bearer(post("/api/categories"), token)
           .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"x\"}")), "API_READ_ONLY");
       refused(mvc.perform(bearer(delete("/api/categories/1"), token)), "API_READ_ONLY");
