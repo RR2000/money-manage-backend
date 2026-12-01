@@ -118,6 +118,32 @@ class ApiTokenTests {
     }
 
     @Test
+    void aReadTokenSeesTheDataTheAccountWroteWithItsLogin() throws Exception {
+      // the account's own data, written with its login (its schema), then read with a machine user acting for it
+      String human = "human-" + unique();
+      User account = authService.createAccount("data" + unique(), "password123", null, human);
+      String jwt = authService.tokenFor(account.getUsername());
+      mvc.perform(bearer(post("/api/categories"), jwt)
+              .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Written with the login\"}"))
+          .andExpect(status().isCreated());
+      User stranger = authService.createAccount("other" + unique(), "password123", null, "other-" + unique());
+      mvc.perform(bearer(post("/api/categories"), authService.tokenFor(stranger.getUsername()))
+              .contentType(MediaType.APPLICATION_JSON).content("{\"name\":\"Somebody else's\"}"))
+          .andExpect(status().isCreated());
+
+      String token = opaque();
+      IDP.answer(token, IDP.active("machine-" + unique(), human, "api.read"));
+      String body = mvc.perform(bearer(get("/api/categories"), token))
+          .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+      assertTrue(body.contains("Written with the login"), body);
+      assertTrue(!body.contains("Somebody else's"), body);
+      // the same answer as the login gets
+      String withLogin = mvc.perform(bearer(get("/api/categories"), jwt))
+          .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+      assertEquals(withLogin, body);
+    }
+
+    @Test
     void aMachineUserActsForTheAccountNamedInItsMetadata() throws Exception {
       String raoul = "human-" + unique();
       User account = authService.createAccount("own" + unique(), "password123", null, raoul);
