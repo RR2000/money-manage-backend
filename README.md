@@ -209,6 +209,28 @@ and tick "sample data", or leave it empty and upload your own files. Every accou
   row): the delete itself requires `demo` and the `demo-` prefix, the database refuses a demo row without them, and
   nobody can register a `demo-` username, so no other account can ever be removed by it.
 
+- **API access with tokens** (scripts, automations; off unless the four variables below are set): besides its own
+  login tokens, the API accepts the access tokens and personal access tokens (PATs) of the site's OpenID provider
+  (Zitadel), checked by token introspection with this app's API application. Accepted when the token is active, for
+  the provider's project `MONEY_API_PROJECT_ID`, with the role `api.read` or `api.write`, and stands for an account
+  linked to the provider ("Link to raoulrondinella.dev": the token's `sub`, or for a machine user the user metadata
+  `acts_for`). The request then runs as that account, like after a login. `api.read` allows only GET and HEAD
+  (else 403 `API_READ_ONLY`). Never with a token, whatever the role (403 `API_SESSION_ONLY`): everything under
+  `/api/account` except `GET /api/account` (email, single sign-on link), starting or removing a bank connection
+  (`POST /api/banking/links`, `DELETE /api/banking/links/{id}`). No role: 403 `API_NO_ROLE`; no linked account: 403
+  `API_NO_ACCOUNT`; a token that is expired, revoked, of a deactivated user, unknown or for another project: the usual
+  401. Answers are kept 60 seconds (`app.api.cache-seconds`), by the SHA-256 of the token: revoking in the provider
+  counts within a minute. Tokens are managed and revoked in the provider, not here. `GET /api/account` says
+  `apiAccess`. Example with a token in a file (never on the command line):
+
+  ```bash
+  printf 'Authorization: Bearer %s
+' "$TOKEN" > /tmp/auth-header   # e.g. from a secrets manager
+  curl -H @/tmp/auth-header https://money.example.org/api/money-accounts/movements/latest
+  ```
+
+  In Bruno: Auth > Bearer Token with the token (later: OAuth 2.0 Authorization Code with PKCE against the provider).
+
 API docs: `/swagger-ui.html` on the backend, when `MONEY_API_DOCS=true` (on in the local run).
 
 ## Stack
@@ -234,6 +256,8 @@ The database user must be able to create schemas in its database (one schema per
 | `AUTH_MODE` | `legacy` | `legacy`, `both` or `oidc` (see "Single sign-on"); `oidc` without the two below: no start |
 | `MONEY_OIDC_ISSUER` | empty (off) | issuer of the OpenID provider, e.g. `https://auth.example.org` (discovery at `/.well-known/openid-configuration`) |
 | `MONEY_OIDC_CLIENT_ID` | empty (off) | client id of a public client with PKCE at the provider |
+| `MONEY_API_CLIENT_ID` / `MONEY_API_CLIENT_SECRET` | empty (off) | API application of the provider (client secret, Basic) used for the token introspection of the API access |
+| `MONEY_API_PROJECT_ID` | empty (off) | id of the provider's project the API tokens must be for (roles `api.read`, `api.write`); with `MONEY_OIDC_ISSUER` |
 | `MONEY_JWT_SECRET` | random at every start | HMAC key (>= 32 random characters, otherwise no start) of the login tokens |
 | `MONEY_PRICES_API_KEY` | empty (Yahoo and CSV only) | Alpha Vantage key for the prices of the investments (free plan) |
 | `SMTP_HOST` / `SMTP_PORT` | empty (off) / `587` | SMTP relay for the emails (STARTTLS required) |
@@ -282,6 +306,9 @@ The database user must be able to create schemas in its database (one schema per
 - Demo sandboxes: see above. Created one at a time (the cap cannot be passed by two requests together), never with
   an email or a usable password; the limit per address is in memory (a restart forgets it), the cap is counted in
   the database. Nothing they do leaves the server: no bank, no mail, no single sign-on, no market.
+- API tokens of the provider: introspected (never decoded locally), cached 60 seconds by their SHA-256; never
+  logged, neither the token nor its hash. Read-only tokens only read; account, sign-on and bank-consent endpoints stay
+  for a logged-in person.
 - Uploads up to 10 MB; amounts never travel in a URL (they would end up in the access logs).
 - Open banking: off unless all three variables and `MONEY_WEB_URL` are set, and only for the listed users (404 for
   the others). The callback has no login: it is tied to a `state` of 32 random bytes, kept only as a SHA-256, valid

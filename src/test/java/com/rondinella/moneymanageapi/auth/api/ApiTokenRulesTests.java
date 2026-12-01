@@ -1,0 +1,52 @@
+package com.rondinella.moneymanageapi.auth.api;
+
+import org.junit.jupiter.api.Test;
+
+import java.util.Optional;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/** What an API token may do, by method and path (ApiTokenFilter.refusal). */
+class ApiTokenRulesTests {
+
+  private static Optional<String> read(String method, String path) {
+    return ApiTokenFilter.refusal(method, path, false);
+  }
+
+  private static Optional<String> write(String method, String path) {
+    return ApiTokenFilter.refusal(method, path, true);
+  }
+
+  @Test
+  void readTokensOnlyRead() {
+    assertEquals(Optional.empty(), read("GET", "/api/money-accounts/movements/latest"));
+    assertEquals(Optional.empty(), read("HEAD", "/api/categories"));
+    assertEquals(Optional.of("API_READ_ONLY"), read("POST", "/api/categories"));
+    assertEquals(Optional.of("API_READ_ONLY"), read("PUT", "/api/plans/1"));
+    assertEquals(Optional.of("API_READ_ONLY"), read("DELETE", "/api/realestate/1"));
+    assertEquals(Optional.of("API_READ_ONLY"), read("PATCH", "/api/categories/1"));
+    assertEquals(Optional.of("API_READ_ONLY"), read("POST", "/api/banking/sync"));
+  }
+
+  @Test
+  void writeTokensWrite() {
+    assertEquals(Optional.empty(), write("POST", "/api/categories"));
+    assertEquals(Optional.empty(), write("DELETE", "/api/realestate/1"));
+    assertEquals(Optional.empty(), write("POST", "/api/banking/sync"));
+    assertEquals(Optional.empty(), write("GET", "/api/banking/links"));
+  }
+
+  @Test
+  void whatNeedsALoginIsClosedToEveryToken() {
+    for (boolean w : new boolean[] {false, true}) {
+      assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("POST", "/api/account/email", w));
+      assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("POST", "/api/account/oidc-link", w));
+      assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("DELETE", "/api/account/oidc-link", w));
+      assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("GET", "/api/account/anything", w));
+      assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("DELETE", "/api/account", w));
+      assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("POST", "/api/banking/links", w));
+      assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("DELETE", "/api/banking/links/7", w));
+      assertEquals(Optional.empty(), ApiTokenFilter.refusal("GET", "/api/account", w));
+    }
+  }
+}

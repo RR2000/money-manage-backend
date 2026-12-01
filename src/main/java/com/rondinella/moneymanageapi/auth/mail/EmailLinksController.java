@@ -2,6 +2,7 @@ package com.rondinella.moneymanageapi.auth.mail;
 
 import com.rondinella.moneymanageapi.auth.User;
 import com.rondinella.moneymanageapi.auth.UserRepository;
+import com.rondinella.moneymanageapi.auth.api.ApiAccessSettings;
 import com.rondinella.moneymanageapi.auth.oidc.OidcLinks;
 import com.rondinella.moneymanageapi.auth.oidc.OidcLogin;
 import com.rondinella.moneymanageapi.banking.BankingSettings;
@@ -42,15 +43,17 @@ public class EmailLinksController {
   private final OidcLogin oidc;
   private final OidcLinks oidcLinks;
   private final DemoSettings demo;
+  private final ApiAccessSettings api;
 
   public EmailLinksController(EmailLinks links, UserRepository users, BankingSettings banking, OidcLogin oidc,
-                              OidcLinks oidcLinks, DemoSettings demo) {
+                              OidcLinks oidcLinks, DemoSettings demo, ApiAccessSettings api) {
     this.links = links;
     this.users = users;
     this.banking = banking;
     this.oidc = oidc;
     this.oidcLinks = oidcLinks;
     this.demo = demo;
+    this.api = api;
   }
 
   /** Always 202, whether an account has this email or not. */
@@ -80,7 +83,8 @@ public class EmailLinksController {
    * single sign-on is on (the settings page offers "Collega a raoulrondinella.dev"); oidcLinked: this account is
    * linked to it; oidcCanUnlink: it can be unlinked (not with AUTH_MODE=oidc, where it is the only way in). demo: a
    * demo sandbox, with expiresAt (when it is removed), demoHours (how long a sandbox lasts) and demoMaxUploadKb (its
-   * largest file): the web app shows the demo bar and says why bank, mail and the sign-on are not there.
+   * largest file): the web app shows the demo bar and says why bank, mail and the sign-on are not there. apiAccess:
+   * scripts can call the API with a token of the site's identity provider for an account linked to it (ApiTokenFilter).
    */
   @GetMapping(path = "/api/account", produces = "application/json")
   public Map<String, Object> account(@AuthenticationPrincipal UserDetails principal) {
@@ -94,6 +98,7 @@ public class EmailLinksController {
     body.put("oidc", oidc.enabled());
     body.put("oidcLinked", oidc.enabled() && user.getIdpSubject() != null);
     body.put("oidcCanUnlink", oidc.enabled() && oidcLinks.canUnlink(user));
+    body.put("apiAccess", api.enabled() && !user.isDemo());
     body.put("demo", user.isDemo());
     if (user.isDemo()) {
       // what goes outside is refused for a sandbox (DemoGuard): the web app does not offer it
