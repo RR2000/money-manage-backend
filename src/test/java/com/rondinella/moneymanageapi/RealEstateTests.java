@@ -340,7 +340,18 @@ class RealEstateTests {
     String schema = "migration_" + UUID.randomUUID().toString().substring(0, 8);
     JdbcTemplate jdbc = new JdbcTemplate(dataSource);
     try {
-      Flyway.configure().dataSource(dataSource).schemas(schema).locations("classpath:db/tenant").target("10").load()
+      // up to the migration before this one, whatever its number
+      var all = Flyway.configure().dataSource(dataSource).schemas(schema).locations("classpath:db/tenant").load()
+          .info().all();
+      String before = null;
+      for (var m : all) {
+        if (m.getDescription().equals("real estate valuation")) {
+          break;
+        }
+        before = m.getVersion().getVersion();
+      }
+      assertNotNull(before);
+      Flyway.configure().dataSource(dataSource).schemas(schema).locations("classpath:db/tenant").target(before).load()
           .migrate();
       jdbc.update("INSERT INTO " + schema + ".real_estate (name, purchase_date, purchase_price, current_estimated_value,"
           + " currency) VALUES ('Bought (example)', DATE '2015-03-10', 100000, 150000, 'EUR'),"
