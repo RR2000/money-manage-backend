@@ -5,6 +5,8 @@ import com.rondinella.moneymanageapi.networth.NetWorth;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.transaction.support.TransactionSynchronization;
+import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
@@ -110,7 +112,17 @@ public class Crypto {
     if (!dryRun && !fresh.isEmpty()) {
       movements.saveAllAndFlush(fresh);
       prices.register(fresh.stream().map(CryptoMovement::getAsset).collect(Collectors.toSet()));
-      prices.refreshInBackground();
+      // after the commit: before it, the prices thread would not see the assets just registered
+      if (TransactionSynchronizationManager.isSynchronizationActive()) {
+        TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
+          @Override
+          public void afterCommit() {
+            prices.refreshInBackground();
+          }
+        });
+      } else {
+        prices.refreshInBackground();
+      }
       added = fresh.size();
     }
     return new ImportResult(dryRun, key, rows.size(), rows.size() - fresh.size(), fresh.size(), byKind,
