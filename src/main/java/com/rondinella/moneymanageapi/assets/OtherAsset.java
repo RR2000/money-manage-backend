@@ -29,4 +29,6 @@ public class OtherAsset {
   private String currency;
   /** the day of the estimate; null: unknown, counted on every day */
   private LocalDate valuedOn;
+  /** a credit (RECEIVABLE) that follows this debt: worth what is left of it on every day (see {@link Schedule}) */
+  private Long followsDebtId;
 }

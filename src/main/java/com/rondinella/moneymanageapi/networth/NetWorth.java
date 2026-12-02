@@ -76,7 +76,7 @@ public class NetWorth {
 
   /** what is in the total besides accounts and investments */
   private record Owned(List<RealEstate> estates, Map<Long, RealEstateTimeline> timelines, List<OtherAsset> others,
-                       List<Debt> debts, List<NavigableMap<LocalDate, BigDecimal>> pensions) {
+                       List<Debt> debts, List<NavigableMap<LocalDate, BigDecimal>> pensions, Map<Long, Debt> debtsById) {
   }
 
   private final DailyBalanceRepository dailyBalances;
@@ -170,7 +170,9 @@ public class NetWorth {
         otherCurrencies.add(currency);
       }
     }
-    Owned owned = new Owned(estates, realEstateService.timelines(), others, owed, pensionFunds.euroTimelines());
+    Map<Long, Debt> debtsById = new HashMap<>();
+    debts.findAll().forEach(d -> debtsById.put(d.getId(), d));
+    Owned owned = new Owned(estates, realEstateService.timelines(), others, owed, pensionFunds.euroTimelines(), debtsById);
 
     LocalDate start = from != null ? from : firstDay(owned, today);
     if (start.isAfter(today)) {
@@ -238,8 +240,9 @@ public class NetWorth {
     }
     BigDecimal things = BigDecimal.ZERO;
     for (OtherAsset asset : owned.others()) {
-      if (Assets.counts(asset, day)) {
-        things = things.add(asset.getEstimatedValue());
+      BigDecimal value = com.rondinella.moneymanageapi.assets.Schedule.valueOn(asset, owned.debtsById(), day);
+      if (value != null) {
+        things = things.add(value);
       }
     }
     BigDecimal pension = BigDecimal.ZERO;
@@ -249,10 +252,11 @@ public class NetWorth {
         pension = pension.add(last.getValue());
       }
     }
-    // what is left today, also on the days before: the past of a debt is not known
+    // what is left on that day by the plan of an instalment loan; otherwise today's, also on the days before (the
+    // past of such a debt is not known)
     BigDecimal debts = BigDecimal.ZERO;
     for (Debt debt : owned.debts()) {
-      debts = debts.subtract(debt.getBalance());
+      debts = debts.subtract(com.rondinella.moneymanageapi.assets.Schedule.balance(debt, day));
     }
     BigDecimal total = money.add(investments).add(property).add(things).add(pension).add(debts);
     return new Point(day, money, investments, property, things, pension, debts, total, total);

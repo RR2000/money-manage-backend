@@ -248,10 +248,10 @@ public class SampleData {
   /** a car valued three months ago, gold without a date (counted on every day), a car loan with payment and rate */
   private void otherAssetsAndDebts(LocalDate today) {
     assets.create(new Assets.OtherAssetRequest("Car (example)", "VEHICLE", new BigDecimal("9500"), "EUR",
-        today.minusMonths(3).withDayOfMonth(1)), today);
-    assets.create(new Assets.OtherAssetRequest("Gold (example)", "GOLD", new BigDecimal("2400"), "EUR", null), today);
+        today.minusMonths(3).withDayOfMonth(1), null), today);
+    assets.create(new Assets.OtherAssetRequest("Gold (example)", "GOLD", new BigDecimal("2400"), "EUR", null, null), today);
     assets.create(new Assets.DebtRequest("Car loan (example)", new BigDecimal("6200"), "EUR", new BigDecimal("5.9"),
-        new BigDecimal("280"), null), today);
+        new BigDecimal("280"), null, null, null, null), today);
   }
 
   private static BankTransactionDto tx(String account, LocalDate day, int hour, String description, double amount) {

@@ -79,7 +79,8 @@ public class Fire {
                       List<CategorySpend> variableByCategory, List<FixedCheck> fixedCheck, BigDecimal investments,
                       BigDecimal cash, BigDecimal realEstate, BigDecimal otherAssets, BigDecimal debts,
                       BigDecimal investable, Double gainShare, BigDecimal actualMonthlySaving, Double historicalXirr,
-                      Double historicalRealXirr, Inflation.Info inflation, PensionPot pensionFund) {
+                      Double historicalRealXirr, Inflation.Info inflation, PensionPot pensionFund,
+                      BigDecimal liquidOtherAssets) {
   }
 
   public record Scenario(String key, BigDecimal rate, String fiMonth, Integer age, BigDecimal fiNumber) {
@@ -111,11 +112,14 @@ public class Fire {
   private final CategoryRepository categories;
   private final EntityManager em;
   private final com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds;
+  private final com.rondinella.moneymanageapi.assets.Assets assets;
 
   public Fire(FireSettingsRepository settings, FixedCosts fixedCosts, Portfolio portfolio, NetWorth netWorth,
               Inflation inflation, CategoryRepository categories, EntityManager em,
-              com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds) {
+              com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds,
+              com.rondinella.moneymanageapi.assets.Assets assets) {
     this.pensionFunds = pensionFunds;
+    this.assets = assets;
     this.settings = settings;
     this.fixedCosts = fixedCosts;
     this.portfolio = portfolio;
@@ -234,8 +238,13 @@ public class Fire {
     if (Boolean.TRUE.equals(s.includeRealEstate())) {
       investable = investable.add(now.realEstate());
     }
+    // credits (money lent, coming back) and cash-like other assets are always investable; with the other assets they
+    // are in those already
+    BigDecimal liquidOthers = assets.liquidOthers(today);
     if (Boolean.TRUE.equals(s.includeOtherAssets())) {
       investable = investable.add(now.otherAssets());
+    } else {
+      investable = investable.add(liquidOthers);
     }
     if (!Boolean.FALSE.equals(s.includeDebts())) {
       investable = investable.add(now.debts());
@@ -245,7 +254,7 @@ public class Fire {
     return new Facts(months, fixedYearly, variableYearly, fixedYearly.add(variableYearly), spend, check, investments,
         now.cash(), now.realEstate(), now.otherAssets(), now.debts(), investable.max(BigDecimal.ZERO),
         p.totals().gainShare(), actualSaving, p.performance().xirr(), p.performance().realXirr(), inflation.info(),
-        pensionPot(s, today));
+        pensionPot(s, today), liquidOthers);
   }
 
   /** the pension funds as a locked pot; null when there is none */
