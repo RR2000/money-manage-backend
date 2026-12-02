@@ -261,6 +261,9 @@ class DemoTests {
     expect(wrong, as(demo, get("/api/instruments/preview").param("symbol", "VWCE.DEX")), 403, "DEMO_NO_PRICES");
     expect(wrong, as(demo, put("/api/instruments/{isin}/symbol", SampleData.ETF_ISIN), "{\"symbol\":\"VWCE.DEX\"}"),
         403, "DEMO_NO_PRICES");
+    expect(wrong, as(demo, post("/api/crypto/wallets"), "{\"address\":\"0x" + "0".repeat(39) + "1\"}"), 403,
+        "DEMO_NO_WALLETS");
+    expect(wrong, as(demo, post("/api/crypto/wallets/refresh")), 403, "DEMO_NO_WALLETS");
     // files over the limit (1 KB in these tests): bank, broker and prices
     String big = "x".repeat(2048);
     expect(wrong, as(demo, post("/api/brokers/transactions/upload").contentType("text/csv").content(big)), 413,

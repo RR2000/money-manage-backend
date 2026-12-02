@@ -29,6 +29,7 @@ import java.util.Map;
  *   <li>DEMO_NO_SSO (403): linking the account to the site's single sign-on;</li>
  *   <li>DEMO_NO_PRICES (403): asking the market for a symbol (Alpha Vantage): the prices of a sandbox come from the
  *   sample data, and from nowhere else (StockPrices);</li>
+ *   <li>DEMO_NO_WALLETS (403): adding or reading a crypto wallet: the server would ask a public node of the chain;</li>
  *   <li>DEMO_UPLOAD_TOO_LARGE (413, with {@code limitKb}): a bank, broker or prices file over the demo limit.</li>
  * </ul>
  * Everything else (movements, accounts, categories, plans, assets...) works as for any account, inside the sandbox's
@@ -41,6 +42,7 @@ public class DemoGuard extends OncePerRequestFilter {
   public static final String NO_EMAIL = "DEMO_NO_EMAIL";
   public static final String NO_SSO = "DEMO_NO_SSO";
   public static final String NO_PRICES = "DEMO_NO_PRICES";
+  public static final String NO_WALLETS = "DEMO_NO_WALLETS";
   public static final String UPLOAD_TOO_LARGE = "DEMO_UPLOAD_TOO_LARGE";
 
   private record Rule(HttpMethod method, String pattern, String code) {
@@ -52,7 +54,8 @@ public class DemoGuard extends OncePerRequestFilter {
       new Rule(HttpMethod.POST, "/api/account/email", NO_EMAIL),
       new Rule(null, "/api/account/oidc-link", NO_SSO),
       new Rule(HttpMethod.GET, "/api/instruments/preview", NO_PRICES),
-      new Rule(HttpMethod.PUT, "/api/instruments/*/symbol", NO_PRICES));
+      new Rule(HttpMethod.PUT, "/api/instruments/*/symbol", NO_PRICES),
+      new Rule(HttpMethod.POST, "/api/crypto/wallets/**", NO_WALLETS));
 
   private static final List<String> UPLOADS = List.of(
       "/api/banks/transactions/*/upload", "/api/brokers/transactions/upload", "/api/instruments/*/prices");

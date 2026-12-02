@@ -47,7 +47,10 @@ public class CryptoPrices {
       Map.entry("ADA", "cardano"), Map.entry("XRP", "ripple"), Map.entry("BNB", "binancecoin"),
       Map.entry("DOGE", "dogecoin"), Map.entry("LTC", "litecoin"), Map.entry("AVAX", "avalanche-2"),
       Map.entry("LINK", "chainlink"), Map.entry("ATOM", "cosmos"), Map.entry("ALGO", "algorand"),
-      Map.entry("MATIC", "matic-network"), Map.entry("POL", "polygon-ecosystem-token"), Map.entry("XLM", "stellar"));
+      Map.entry("MATIC", "matic-network"), Map.entry("POL", "polygon-ecosystem-token"), Map.entry("XLM", "stellar"),
+      // the BEP-20 tokens of the BSC wallets (BscBalances)
+      Map.entry("BUSD", "binance-usd"), Map.entry("WBNB", "wbnb"), Map.entry("BTCB", "binance-bitcoin"),
+      Map.entry("CAKE", "pancakeswap-token"));
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
 
@@ -63,13 +66,19 @@ public class CryptoPrices {
     this.enabled = enabled;
   }
 
-  /** the assets a user holds are priced from now on */
-  public void register(Collection<String> symbols) {
+  /**
+   * the assets a user holds are priced from now on (an asset stored before without an id gets it when one is known);
+   * how many are new or got their id
+   */
+  public int register(Collection<String> symbols) {
+    int changed = 0;
     for (String s : symbols) {
       String symbol = s.toUpperCase(Locale.ROOT);
-      jdbc.update("INSERT INTO public.crypto_asset (symbol, source_id) VALUES (?, ?) ON CONFLICT (symbol) DO NOTHING",
-          symbol, IDS.get(symbol));
+      changed += jdbc.update("INSERT INTO public.crypto_asset (symbol, source_id) VALUES (?, ?) ON CONFLICT (symbol) "
+          + "DO UPDATE SET source_id = EXCLUDED.source_id "
+          + "WHERE crypto_asset.source_id IS NULL AND EXCLUDED.source_id IS NOT NULL", symbol, IDS.get(symbol));
     }
+    return changed;
   }
 
   /** the stored prices of these assets, by day */
