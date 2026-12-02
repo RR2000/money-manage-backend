@@ -210,4 +210,58 @@ class DerivedAccountsTests {
     assertEquals(0, get(other, "/api/derived-accounts").size());
     send(other, "DELETE", "/api/derived-accounts/" + pocket.get("id").asLong(), null, 404);
   }
+
+  @Test
+  void theRealInterestOfAStatementStaysAndCounts() throws Exception {
+    String auth = register();
+    LocalDate today = LocalDate.now(AccountPages.ZONE);
+    LocalDate start = today.minusMonths(2).withDayOfMonth(1);
+    source(auth, "[" + row(start.plusDays(3), "To EUR Savings", "-500") + "]", "100");
+    JsonNode created = send(auth, "POST", "/api/derived-accounts", "{\"name\":\"" + SAVINGS + "\",\"sourceAccount\":\""
+        + SOURCE + "\",\"patterns\":[\"EUR Savings\"],\"annualRate\":0,\"openingBalance\":1000,\"openingDate\":\""
+        + start + "\"}", 201);
+    long id = created.get("id").asLong();
+    assertEquals(0, dec(created.get("balance")).compareTo(new BigDecimal("1500")));
+
+    // the interest section of the statement merged into the derived account: two days of net interest
+    java.time.format.DateTimeFormatter f = java.time.format.DateTimeFormatter.ofPattern("M/d/yy");
+    String csv = String.join("\n",
+        "Instant Access Savings  (EUR),,,,,,,",
+        "Transaction statement (only interest received),,,,,,,",
+        "Date,Description,Gross rate,Gross interest,Taxes withheld,Other taxes,Fees,Net interest",
+        start.plusDays(5).format(f) + ",\"Net Interest Paid to 'Savings Esempio'\",2%,€0.47,€0.12,€0.00,€0.00,€0.35",
+        start.plusDays(6).format(f) + ",\"Net Interest Paid to 'Savings Esempio'\",2%,€0.20,€0.05,€0.00,€0.00,€0.15");
+    String merged = mvc.perform(multipart("/api/imports/revolut/merge")
+            .file(new org.springframework.mock.web.MockMultipartFile("file", "statement.csv", "text/csv",
+                csv.getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+            .param("account", SAVINGS).param("product", "Instant Access Savings (EUR)").param("dryRun", "false")
+            .header("Authorization", auth))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    assertEquals(2, JSON.readTree(merged).get("added").asInt());
+
+    // a rebuild (a change of the account, a sync of the source): the interest rows stay and count
+    JsonNode rebuilt = send(auth, "PUT", "/api/derived-accounts/" + id, "{\"name\":\"" + SAVINGS + "\",\"sourceAccount\":\""
+        + SOURCE + "\",\"patterns\":[\"EUR Savings\"],\"annualRate\":0,\"openingBalance\":1000,\"openingDate\":\""
+        + start + "\"}", 200);
+    assertEquals(0, dec(rebuilt.get("balance")).compareTo(new BigDecimal("1500.50")), rebuilt.toString());
+    JsonNode items = page(auth, SAVINGS).get("items");
+    BigDecimal sum = BigDecimal.ZERO;
+    int fromFile = 0;
+    for (JsonNode m : items) {
+      sum = sum.add(dec(m.get("amount")));
+      if (!m.get("source").asString().equals("DERIVED")) {
+        fromFile++;
+      }
+    }
+    assertEquals(2, fromFile);
+    assertEquals(0, sum.compareTo(new BigDecimal("1500.50")), "the balance is the sum of all the rows");
+
+    // a real balance: the correction sees the real interest too
+    JsonNode real = send(auth, "POST", "/api/derived-accounts/" + id + "/balance",
+        "{\"day\":\"" + today + "\",\"balance\":1500.5}", 200);
+    assertEquals(0, dec(real.get("balance")).compareTo(new BigDecimal("1500.50")));
+    for (JsonNode m : page(auth, SAVINGS).get("items")) {
+      assertFalse(m.has("derivedKind") && "CORRECTION".equals(m.get("derivedKind").asString()), "no correction needed");
+    }
+  }
 }
