@@ -93,4 +93,20 @@ class RevolutMergeTests {
     assertEquals(1, plan.skipped().get("product Bills (EUR)"));
     assertEquals(1, plan.skipped().get("REVERTED"));
   }
+
+  @Test
+  void twoCalendarDaysWhateverTheHour() {
+    // the statement has only the day (noon); the bank has the movement two days later in the evening, or two days
+    // before early in the morning: the same movement. Three days apart: not.
+    List<RevolutMerge.Row> rows = List.of(row(1, "2026-03-01", "Negozio Esempio", "-12.50"),
+        row(2, "2026-03-10", "Bar Esempio", "-3.20"), row(3, "2026-03-20", "Edicola Esempio", "-2.00"));
+    List<RevolutMerge.Existing> existing = List.of(
+        new RevolutMerge.Existing(10, LocalDateTime.parse("2026-03-03T21:30:00"), "NEGOZIO ESEMPIO", new BigDecimal("-12.50"), "EUR"),
+        new RevolutMerge.Existing(11, LocalDateTime.parse("2026-03-08T06:10:00"), "BAR ESEMPIO", new BigDecimal("-3.20"), "EUR"),
+        new RevolutMerge.Existing(12, LocalDateTime.parse("2026-03-23T08:00:00"), "EDICOLA ESEMPIO", new BigDecimal("-2.00"), "EUR"));
+    RevolutMerge.Plan plan = RevolutMerge.plan(rows, existing, "Personal Account (EUR)");
+    assertEquals(10L, plan.matched().get(rows.get(0)));
+    assertEquals(11L, plan.matched().get(rows.get(1)));
+    assertEquals(List.of(rows.get(2)), plan.fresh());
+  }
 }
