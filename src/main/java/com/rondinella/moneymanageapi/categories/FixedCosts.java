@@ -133,7 +133,7 @@ public class FixedCosts {
     }
     List<Row> rows = new ArrayList<>();
     if (!fixed.isEmpty()) {
-      List<BankTransaction> movements = em.createQuery("SELECT t FROM BankTransaction t WHERE t.categoryId IN :ids",
+      List<BankTransaction> movements = em.createQuery("SELECT t FROM BankTransaction t WHERE t.categoryId IN :ids AND t.internalTransfer = false",
           BankTransaction.class).setParameter("ids", fixed.stream().map(Category::getId).toList()).getResultList();
       for (BankTransaction t : movements) {
         if (t.getAmount() == null || t.getDatetime() == null) {

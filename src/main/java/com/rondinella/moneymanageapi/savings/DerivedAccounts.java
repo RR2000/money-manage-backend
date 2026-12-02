@@ -4,9 +4,11 @@ import com.rondinella.moneymanageapi.banktransactions.AccountBalancesChanged;
 import com.rondinella.moneymanageapi.banktransactions.AccountPages;
 import com.rondinella.moneymanageapi.banktransactions.BankTransaction;
 import com.rondinella.moneymanageapi.banktransactions.BankTransactionRepository;
+import com.rondinella.moneymanageapi.transfers.Transfers;
 import com.rondinella.moneymanageapi.banktransactions.BankTransactionService;
 import com.rondinella.moneymanageapi.common.ApiError;
 import jakarta.persistence.EntityManager;
+import org.springframework.context.annotation.Lazy;
 import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
@@ -79,15 +81,17 @@ public class DerivedAccounts {
   private final BankTransactionRepository transactions;
   private final BankTransactionService transactionService;
   private final EntityManager em;
+  private final Transfers transfers;
 
   public DerivedAccounts(DerivedAccountRepository accounts, DerivedAccountBalanceRepository balances,
                          BankTransactionRepository transactions, BankTransactionService transactionService,
-                         EntityManager em) {
+                         EntityManager em, @Lazy Transfers transfers) {
     this.accounts = accounts;
     this.balances = balances;
     this.transactions = transactions;
     this.transactionService = transactionService;
     this.em = em;
+    this.transfers = transfers;
   }
 
   @Transactional(readOnly = true)
@@ -106,6 +110,7 @@ public class DerivedAccounts {
     apply(d, request, true);
     accounts.save(d);
     rebuild(d);
+    transfers.detect();
     return view(d);
   }
 
@@ -119,10 +124,8 @@ public class DerivedAccounts {
       deleteRows(oldName);
     }
     accounts.saveAndFlush(d);
-    if (!oldSource.equals(d.getSourceAccount())) {
-      markTransfers(oldSource);
-    }
     rebuild(d);
+    transfers.detect();
     return view(d);
   }
 
@@ -133,7 +136,8 @@ public class DerivedAccounts {
     deleteRows(d.getName());
     accounts.delete(d);
     accounts.flush();
-    markTransfers(d.getSourceAccount());
+    // the source's transfers are found again without this one (they may still be transfers for another reason)
+    transfers.detect();
   }
 
   /** "The real balance at the end of {@code day} (today if none) was {@code balance}"; the same day again replaces it. */
@@ -188,7 +192,7 @@ public class DerivedAccounts {
    */
   void rebuild(DerivedAccount d) {
     deleteRows(d.getName());
-    List<BankTransaction> source = markTransfers(d.getSourceAccount());
+    List<BankTransaction> source = transactions.findTransactionByAccountOrderByDatetimeAscIdAsc(d.getSourceAccount());
     List<Row> rows = new ArrayList<>();
     for (BankTransaction t : source) {
       if (isTransferOf(d, t)) {
@@ -285,28 +289,8 @@ public class DerivedAccounts {
         .setParameter("a", name).setParameter("derived", BankTransaction.Source.DERIVED).executeUpdate();
   }
 
-  /**
-   * The movements of {@code source}, oldest first, each marked as an internal transfer exactly when a derived account
-   * that reads this source counts it (so a transfer no derived account counts any more is an ordinary movement again).
-   */
-  private List<BankTransaction> markTransfers(String source) {
-    List<DerivedAccount> readers = accounts.findBySourceAccount(source);
-    List<BankTransaction> rows = transactions.findTransactionByAccountOrderByDatetimeAscIdAsc(source);
-    for (BankTransaction t : rows) {
-      if (t.getSource() == BankTransaction.Source.DERIVED) {
-        continue;
-      }
-      boolean transfer = readers.stream().anyMatch(r -> isTransferOf(r, t));
-      if (t.isInternalTransfer() != transfer) {
-        t.setInternalTransfer(transfer);
-      }
-    }
-    transactions.flush();
-    return rows;
-  }
-
   /** a movement of the source that is a transfer of {@code d}: its text matches, from the opening date on */
-  static boolean isTransferOf(DerivedAccount d, BankTransaction t) {
+  public static boolean isTransferOf(DerivedAccount d, BankTransaction t) {
     if (t.getAmount() == null || t.getDatetime() == null || t.getSource() == BankTransaction.Source.DERIVED
         || !d.getSourceAccount().equals(t.getAccount())) {
       return false;

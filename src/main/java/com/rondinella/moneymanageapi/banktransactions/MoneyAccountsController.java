@@ -26,7 +26,8 @@ public class MoneyAccountsController {
   }
 
   /** search of the movements: words or an amount, in or out, only the ones without a category, and the page */
-  public record MovementsRequest(String q, AccountPages.Kind kind, Boolean uncategorized, Integer offset, Integer limit) {
+  public record MovementsRequest(String q, AccountPages.Kind kind, Boolean uncategorized, AccountPages.TransferFilter transfers,
+                                 Integer offset, Integer limit) {
   }
 
   private final MoneyAccounts accounts;
@@ -67,9 +68,10 @@ public class MoneyAccountsController {
   }
 
   private AccountPages.Page search(String id, MovementsRequest body) {
-    MovementsRequest r = body == null ? new MovementsRequest(null, null, null, null, null) : body;
+    MovementsRequest r = body == null ? new MovementsRequest(null, null, null, null, null, null) : body;
     return pages.movements(id, r.q(), r.kind() == null ? AccountPages.Kind.ALL : r.kind(),
-        Boolean.TRUE.equals(r.uncategorized()), r.offset() == null ? 0 : r.offset(), r.limit() == null ? 50 : r.limit());
+        Boolean.TRUE.equals(r.uncategorized()), r.transfers() == null ? AccountPages.TransferFilter.ALL : r.transfers(),
+        r.offset() == null ? 0 : r.offset(), r.limit() == null ? 50 : r.limit());
   }
 
   @GetMapping
