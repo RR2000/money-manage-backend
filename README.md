@@ -18,6 +18,14 @@ and tick "sample data", or leave it empty and upload your own files. Every accou
   counted by account, moment and description: the ones already there are updated, only the extra ones added). Given today's balance of an
   account, the balance of every past day is rebuilt and kept per day
   (`POST /api/banks/transactions/accounts/{account}/balance`, body `{"amountToday": 1234.56}`).
+- **Intesa Sanpaolo statements (PDF)**: the quarterly statements, one or many (`POST /api/imports/intesa/statements`,
+  multipart `files`, `accountId` or `account` or `newAccount`, `salvadanaioAccount`, `dryRun`, default `true`). The
+  three ways the bank has printed them are read: plain text, amounts as 1-bit images (read with the 13 shapes of the
+  amount font, `intesa/amount-glyphs.txt`; a shape not named makes the line doubtful), a font of private codes (digits
+  by shift, letters learned from the labels of the layout). Every quarter is checked first: the movements add up to the
+  bank's totals, opening + credits - debits = closing, the opening is the closing of the quarter before; one that does
+  not reconcile is listed with its doubtful lines and not imported. The others are merged like a Revolut statement
+  (only the missing movements added); the XME Salvadanaio into its own account (default "Intesa Salvadanaio").
 - **Degiro**: the two exports are read by column name, with Italian or English headers (and the German, Dutch,
   Spanish and French names of the same columns), commas or semicolons, decimal comma or dot. The account statement
   (Account.csv, bank upload `Degiro`) keeps the currency of every row: a dividend in USD stays in USD, nothing is
