@@ -9,6 +9,7 @@ import com.rondinella.moneymanageapi.categories.FixedCosts;
 import com.rondinella.moneymanageapi.inflation.Inflation;
 import com.rondinella.moneymanageapi.investments.Portfolio;
 import com.rondinella.moneymanageapi.networth.NetWorth;
+import com.rondinella.moneymanageapi.planned.PlannedExpenses;
 import jakarta.persistence.EntityManager;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,7 +37,9 @@ import java.util.stream.Collectors;
  *   <li>Expenses a year = the fixed costs (FixedCosts, a year) + the variable spending: money out of the last 12 or 24
  *   months, without the fixed categories (already counted), internal transfers, rebuilt rows and what the user leaves
  *   out (categories such as investments, one-off movements such as a renovation), a year. The user can write the
- *   expenses expected in FI instead. Also: fixed costs planned (the expected amount of every coming cost, a year) against
+ *   expenses expected in FI instead. Plus the planned expenses (PlannedExpenses: a car, a roof, every N years), a year
+ *   in euro of today, a separate part ({@code plannedYearly}) that stays after FI too; they are future costs, not
+ *   movements, so nothing is added to or taken from the movement-based numbers. Also: fixed costs planned (the expected amount of every coming cost, a year) against
  *   paid (the last months, a year), to see whether the fixed costs are realistic.</li>
  *   <li>FI number = expenses / safe withdrawal rate (3.5% by default; 3, 3.5 and 4 shown). Taxes: 26% on the gain part
  *   of what is withdrawn from the investments: gross = net / (1 - 0.26 x gain share), the gain share from the cost
@@ -75,7 +78,9 @@ public class Fire {
   public record FixedCheck(long categoryId, String category, BigDecimal planned, BigDecimal paid) {
   }
 
-  public record Facts(int months, BigDecimal fixedYearly, BigDecimal variableYearly, BigDecimal computedExpenses,
+  /** {@code computedExpenses} = fixedYearly + variableYearly + plannedYearly */
+  public record Facts(int months, BigDecimal fixedYearly, BigDecimal variableYearly, BigDecimal plannedYearly,
+                      BigDecimal computedExpenses,
                       List<CategorySpend> variableByCategory, List<FixedCheck> fixedCheck, BigDecimal investments,
                       BigDecimal cash, BigDecimal realEstate, BigDecimal otherAssets, BigDecimal debts,
                       BigDecimal investable, Double gainShare, BigDecimal actualMonthlySaving, Double historicalXirr,
@@ -114,12 +119,15 @@ public class Fire {
   private final com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds;
   private final com.rondinella.moneymanageapi.assets.Assets assets;
   private final com.rondinella.moneymanageapi.fx.FxRates rates;
+  private final PlannedExpenses plannedExpenses;
 
   public Fire(FireSettingsRepository settings, FixedCosts fixedCosts, Portfolio portfolio, NetWorth netWorth,
               Inflation inflation, CategoryRepository categories, EntityManager em,
               com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds,
-              com.rondinella.moneymanageapi.assets.Assets assets, com.rondinella.moneymanageapi.fx.FxRates rates) {
+              com.rondinella.moneymanageapi.assets.Assets assets, com.rondinella.moneymanageapi.fx.FxRates rates,
+              PlannedExpenses plannedExpenses) {
     this.rates = rates;
+    this.plannedExpenses = plannedExpenses;
     this.pensionFunds = pensionFunds;
     this.assets = assets;
     this.settings = settings;
@@ -237,6 +245,7 @@ public class Fire {
             e.getValue().multiply(toYear).setScale(2, RoundingMode.HALF_UP), excludedCategories.contains(e.getKey())))
         .sorted(Comparator.comparing(CategorySpend::yearly).reversed()).toList();
     BigDecimal variableYearly = variable.multiply(toYear).setScale(2, RoundingMode.HALF_UP);
+    BigDecimal plannedYearly = plannedExpenses.yearly(today);
 
     NetWorth.Answer worth = netWorth.compute(today.minusYears(1), today);
     NetWorth.Point now = worth.today();
@@ -265,7 +274,8 @@ public class Fire {
     BigDecimal owed = now.debts().subtract(yearAgo.debts());
     BigDecimal actualSaving = now.cash().subtract(yearAgo.cash()).add(p.performance().netInLastYear()).add(credits)
         .add(owed).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
-    return new Facts(months, fixedYearly, variableYearly, fixedYearly.add(variableYearly), spend, check, investments,
+    return new Facts(months, fixedYearly, variableYearly, plannedYearly,
+        fixedYearly.add(variableYearly).add(plannedYearly), spend, check, investments,
         now.cash(), now.realEstate(), now.otherAssets(), now.debts(), investable.max(BigDecimal.ZERO),
         p.totals().gainShare(), actualSaving, p.performance().xirr(), p.performance().realXirr(), inflation.info(),
         pensionPot(s, today), liquidOthers);
