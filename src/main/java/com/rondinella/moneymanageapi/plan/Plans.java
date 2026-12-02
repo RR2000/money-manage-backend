@@ -4,6 +4,7 @@ import com.rondinella.moneymanageapi.assets.Checks;
 import com.rondinella.moneymanageapi.auth.User;
 import com.rondinella.moneymanageapi.auth.UserRepository;
 import com.rondinella.moneymanageapi.banktransactions.AccountPages;
+import com.rondinella.moneymanageapi.inflation.Inflation;
 import com.rondinella.moneymanageapi.investments.Portfolio;
 import com.rondinella.moneymanageapi.montecarlo.MonteCarloService;
 import com.rondinella.moneymanageapi.tenant.TenantContext;
@@ -128,7 +129,12 @@ public class Plans {
   }
 
   /** the end of a month: the base scenario of the version and the real value (null when not there yet) */
-  public record TrackPoint(String month, BigDecimal planned, BigDecimal actual) {
+  /**
+   * the end of a month: the base scenario of the version and the real value (null when not there yet), and both in
+   * euro of the month the version was saved: the plan with its own inflation, the real value with the real index
+   */
+  public record TrackPoint(String month, BigDecimal planned, BigDecimal actual, BigDecimal plannedReal,
+                           BigDecimal actualReal) {
   }
 
   /**
@@ -161,8 +167,11 @@ public class Plans {
                             Tracking tracking) {
   }
 
-  /** every plan, the one saved last first, and the inputs from money (for a new plan) */
-  public record Overview(MoneyInputs money, List<PlanSummary> plans) {
+  /**
+   * every plan, the one saved last first, the inputs from money (for a new plan) and the real inflation (its
+   * {@code defaultRate} is the inflation of a new plan)
+   */
+  public record Overview(MoneyInputs money, List<PlanSummary> plans, Inflation.Info inflation) {
   }
 
   /** a config checked, with numbers */
@@ -185,10 +194,12 @@ public class Plans {
   private final EntityManager em;
   private final TransactionTemplate tx;
   private final Clock clock;
+  private final Inflation inflation;
 
   public Plans(PlanRepository plans, PlanVersionRepository versions, PlanEventRepository events,
                PlanSnapshotRepository snapshots, Portfolio portfolio, UserRepository users, EntityManager em,
-               PlatformTransactionManager transactions) {
+               PlatformTransactionManager transactions, Inflation inflation) {
+    this.inflation = inflation;
     this.plans = plans;
     this.versions = versions;
     this.events = events;
@@ -221,7 +232,7 @@ public class Plans {
           tracking(latest, snapshots.findByPlanIdOrderByMonthAsc(plan.getId()))));
     }
     list.sort(Comparator.comparing(PlanSummary::savedAt).reversed().thenComparing(PlanSummary::id));
-    return new Overview(moneyInputs(answer, today), list);
+    return new Overview(moneyInputs(answer, today), list, inflation.info());
   }
 
   /** one plan at {@code number} (null: the version in use) */
@@ -242,7 +253,7 @@ public class Plans {
     Config resolved = latest ? withMoney(config, money) : config;
     ProjectionView projection;
     try {
-      projection = projection(values(resolved, today, false), today, null);
+      projection = projection(values(resolved, today, false, inflation.defaultRate()), today, null);
     } catch (org.springframework.web.server.ResponseStatusException e) {
       projection = null; // the target date has passed: the page asks for another one
     }
@@ -259,7 +270,7 @@ public class Plans {
    */
   public ProjectionView project(ProjectionRequest request) {
     LocalDate today = today();
-    Values values = values(request == null ? null : request.config(), today, false);
+    Values values = values(request == null ? null : request.config(), today, false, inflation.defaultRate());
     List<Double> returns = null;
     if (Boolean.TRUE.equals(request.monteCarlo())) {
       returns = MonteCarloService.marketReturns(portfolio.compute(today, false).history(), today);
@@ -275,7 +286,7 @@ public class Plans {
     }
     String name = name(request == null ? null : request.name());
     LocalDate today = today();
-    Values values = values(request.config(), today, true);
+    Values values = values(request.config(), today, true, inflation.defaultRate());
     Portfolio.Answer answer = portfolio.compute(today);
     MoneyInputs money = moneyInputs(answer, today);
     Long id = tx.execute(status -> {
@@ -294,7 +305,7 @@ public class Plans {
     Plan plan = plans.findById(id).orElseThrow(NoSuchElementException::new);
     String name = name(request == null ? null : request.name());
     LocalDate today = today();
-    Values values = values(request.config(), today, true);
+    Values values = values(request.config(), today, true, inflation.defaultRate());
     long count = versions.countByPlanId(id);
     if (count >= MAX_VERSIONS) {
       throw Checks.bad("TOO_MANY_VERSIONS");
@@ -437,6 +448,12 @@ public class Plans {
 
   /** the base scenario of {@code version} from the day it was saved, against the snapshots from that month on */
   static Tracking tracking(PlanVersion version, List<PlanEvent> versionEvents, List<PlanSnapshot> all) {
+    return tracking(version, versionEvents, all, (from, to) -> 1.0);
+  }
+
+  /** {@code factor}: euro of {@code to} per euro of {@code from} with the real index ({@link Inflation#factor}) */
+  static Tracking tracking(PlanVersion version, List<PlanEvent> versionEvents, List<PlanSnapshot> all,
+                           java.util.function.BiFunction<YearMonth, YearMonth, Double> factor) {
     YearMonth saved = YearMonth.from(version.getSavedOn());
     Projection.Schedule schedule = Projection.schedule(version.getSavedOn(), version.getTargetDate(),
         version.getStartValue().doubleValue(), version.getInvested().doubleValue(), version.getMonthly().doubleValue(),
@@ -456,7 +473,14 @@ public class Plans {
     int lastK = lastActual == null ? 0 : (int) java.time.temporal.ChronoUnit.MONTHS.between(saved, lastActual);
     for (int k = 0; k <= lastK; k++) {
       YearMonth m = saved.plusMonths(k);
-      points.add(new TrackPoint(m.toString(), money(path.value()[k]), actual.get(m)));
+      BigDecimal act = actual.get(m);
+      double plannedInflation = version.getInflation() == null ? DEFAULT_INFLATION.doubleValue() / 100
+          : version.getInflation().doubleValue() / 100;
+      // euro of the month of saving: the plan with its own inflation, the real value with the real index
+      double deflator = factor.apply(saved, m);
+      points.add(new TrackPoint(m.toString(), money(path.value()[k]), act,
+          money(path.value()[k] / Math.pow(1 + plannedInflation, k / 12.0)),
+          act == null ? null : act.divide(BigDecimal.valueOf(deflator), 2, RoundingMode.HALF_UP)));
     }
     if (lastActual == null) {
       return new Tracking(version.getNumber(), version.getSavedOn(), "WAITING", null, null, null, null, null,
@@ -473,7 +497,7 @@ public class Plans {
   }
 
   private Tracking tracking(PlanVersion version, List<PlanSnapshot> all) {
-    return tracking(version, events.findByVersionIdOrderByPositionAsc(version.getId()), all);
+    return tracking(version, events.findByVersionIdOrderByPositionAsc(version.getId()), all, inflation::factor);
   }
 
   // ---- the numbers
@@ -539,6 +563,11 @@ public class Plans {
    * they are only left out. The values from money must be there in any case (the caller fills them in).
    */
   static Values values(Config c, LocalDate today, boolean saving) {
+    return values(c, today, saving, DEFAULT_INFLATION);
+  }
+
+  /** {@code defaultInflation}: the inflation of a config without one (the real 10-year average, see Inflation) */
+  static Values values(Config c, LocalDate today, boolean saving, BigDecimal defaultInflation) {
     if (c == null || c.targetDate() == null) {
       throw Checks.bad("TARGET_DATE");
     }
@@ -559,7 +588,7 @@ public class Plans {
     if (prudent.compareTo(base) > 0 || base.compareTo(optimistic) > 0) {
       throw Checks.bad("RATE_ORDER");
     }
-    BigDecimal inflation = percent(c.inflation(), DEFAULT_INFLATION, -5, 20, "INFLATION_RANGE");
+    BigDecimal inflation = percent(c.inflation(), defaultInflation, -5, 20, "INFLATION_RANGE");
     BigDecimal tax = percent(c.taxRate(), DEFAULT_TAX, 0, 100, "TAX_RANGE");
     List<EventInput> given = c.events() == null ? List.of() : c.events();
     if (given.size() > MAX_EVENTS) {
