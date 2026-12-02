@@ -58,6 +58,9 @@ public class FixedCosts {
     QUARTERLY(3, 82, 100, 3),
     SEMIANNUAL(6, 165, 200, 2),
     ANNUAL(12, 340, 390, 2),
+    /** every two and every four years (e.g. tyres): spread over their years, see {@link #compute} */
+    BIENNIAL(24, 700, 760, 2),
+    QUADRENNIAL(48, 1430, 1490, 2),
     UNKNOWN(0, 0, 0, 0);
 
     final int months;
@@ -188,8 +191,27 @@ public class FixedCosts {
     Map<Long, BigDecimal> month = new HashMap<>();
     Map<Long, Integer> counts = new HashMap<>();
     Map<String, BigDecimal[]> others = new TreeMap<>();
+    // a cost of a rule paid every two or four years (cadence given by hand) is spread over its years: its latest
+    // payment, while it has not stopped, counts as amount / cadence every month of the period, never in one go
+    Map<Long, Row> spreadLast = new HashMap<>();
     for (Row row : rows) {
-      boolean inPeriod = !row.day().isBefore(from) && row.day().isBefore(to);
+      Cadence c = row.ruleId() == null ? null : declared.get(row.ruleId());
+      if (c != null && c.months > 12 && EURO.equals(row.currency()) && row.day().isBefore(to)) {
+        spreadLast.merge(row.ruleId(), row, (a, b) -> a.day().isAfter(b.day()) ? a : b);
+      }
+    }
+    for (Row last : spreadLast.values()) {
+      Cadence c = declared.get(last.ruleId());
+      if (today.isBefore(last.day().plusMonths(2L * c.months)) && used > 0) {
+        spent.merge(last.categoryId(), last.amount().negate().multiply(BigDecimal.valueOf(used))
+            .divide(BigDecimal.valueOf(c.months), 2, RoundingMode.HALF_UP), BigDecimal::add);
+        counts.merge(last.categoryId(), 1, Integer::sum);
+      }
+    }
+    for (Row row : rows) {
+      Cadence spreadOver = row.ruleId() == null ? null : declared.get(row.ruleId());
+      boolean inPeriod = !row.day().isBefore(from) && row.day().isBefore(to)
+          && (spreadOver == null || spreadOver.months <= 12 || !EURO.equals(row.currency()));
       boolean thisMonth = YearMonth.from(row.day()).equals(current);
       BigDecimal out = row.amount().negate();
       if (EURO.equals(row.currency())) {

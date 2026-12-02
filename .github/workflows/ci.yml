@@ -27,6 +27,11 @@ jobs:
       - run: mvn -B verify
 
   image:
+    # one image build at a time per branch, in the order of the commits: two quick merges once let the build of the
+    # older commit finish last and overwrite :main
+    concurrency:
+      group: image-${{ github.ref }}
+      cancel-in-progress: false
     if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
     needs: test
     runs-on: ubuntu-latest
