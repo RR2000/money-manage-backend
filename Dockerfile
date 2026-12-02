@@ -2,9 +2,12 @@
 FROM maven:3.9.11-eclipse-temurin-21 AS build
 WORKDIR /src
 COPY pom.xml .
-RUN mvn -q -B dependency:go-offline
+# Maven Central sometimes fails a download from the CI runners ("Could not transfer artifact"): each Maven step is
+# tried up to three times. go-offline does not fetch the annotation processors (mapstruct-processor): the package step
+# downloads them, so it gets the same retries.
+RUN for i in 1 2 3; do mvn -q -B dependency:go-offline && exit 0; echo "go-offline failed, try $i"; sleep 20; done; exit 1
 COPY src src
-RUN mvn -q -B package -DskipTests
+RUN for i in 1 2 3; do mvn -q -B package -DskipTests && exit 0; echo "package failed, try $i"; sleep 20; done; exit 1
 
 FROM eclipse-temurin:21-jre-alpine
 RUN addgroup -S app && adduser -S app -G app
