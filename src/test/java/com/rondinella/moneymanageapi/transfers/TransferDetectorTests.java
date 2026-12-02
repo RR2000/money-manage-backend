@@ -168,4 +168,15 @@ class TransferDetectorTests {
     is(r, byHand, null, TransferReason.MANUAL);
     assertEquals(List.of("mario esempio"), r.ownNames());
   }
+
+  @Test
+  void aRuleCanCountFromADayOn() {
+    long before = add(REV, "2026-11-20", "To pocket EUR Bills from EUR", "-450");
+    long after = add(REV, "2026-12-01", "To pocket EUR Bills from EUR", "-450");
+    TransferDetector.Result r = detect(new TransferDetector.Rule("to pocket eur bills", TransferDetector.Match.TEXT, null,
+        java.time.LocalDate.of(2026, 11, 27)));
+    // before the day the rule does not count: a pocket, so a transfer; from the day on, not a transfer (spending)
+    is(r, before, TransferKind.OWN, TransferReason.SAVINGS);
+    is(r, after, null, TransferReason.RULE);
+  }
 }

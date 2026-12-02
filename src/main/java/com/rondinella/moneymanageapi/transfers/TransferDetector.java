@@ -54,8 +54,12 @@ public final class TransferDetector {
                     String currency, boolean manual, TransferKind manualKind, boolean derivedMatch) {
   }
 
-  /** A rule of the user; {@code kind} null: "not a transfer". */
-  public record Rule(String pattern, Match match, TransferKind kind) {
+  /** A rule of the user; {@code kind} null: "not a transfer"; {@code validFrom}: only for movements from that day */
+  public record Rule(String pattern, Match match, TransferKind kind, java.time.LocalDate validFrom) {
+
+    public Rule(String pattern, Match match, TransferKind kind) {
+      this(pattern, match, kind, null);
+    }
   }
 
   /**
@@ -94,7 +98,7 @@ public final class TransferDetector {
         settled.add(r.id());
         continue;
       }
-      Rule rule = firstRule(ordered, r.description(), cp);
+      Rule rule = firstRule(ordered, r.description(), cp, r.datetime());
       if (rule != null) {
         out.put(r.id(), new Decision(rule.kind(), TransferReason.RULE, null)); // kind null: "not a transfer"
         settled.add(r.id());
@@ -182,11 +186,11 @@ public final class TransferDetector {
     return new Result(out, List.copyOf(names));
   }
 
-  private static Rule firstRule(List<Rule> ordered, String description, String counterparty) {
+  private static Rule firstRule(List<Rule> ordered, String description, String counterparty, LocalDateTime at) {
     String text = normalize(description);
     for (Rule rule : ordered) {
       String p = normalize(rule.pattern());
-      if (p.isEmpty()) {
+      if (p.isEmpty() || (rule.validFrom() != null && (at == null || at.toLocalDate().isBefore(rule.validFrom())))) {
         continue;
       }
       if (rule.match() == Match.TEXT ? text.contains(p) : counterparty != null && isName(counterparty, p)) {
