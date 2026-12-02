@@ -152,8 +152,11 @@ class DerivedAccountsTests {
     // the source's transfers are internal: not money out of this month, no category needed
     JsonNode detail = get(auth, "/api/money-accounts/" + AccountPages.idOf(SOURCE));
     assertEquals(0, dec(detail.get("monthOut")).compareTo(new BigDecimal("-20")), detail.toString());
+    // "To/From EUR Savings" were transfers already before (a savings pocket as the other side): salary, coffee and
+    // groceries are the movements without a category, before and after
     long uncategorizedAfter = get(auth, "/api/categories").get("uncategorized").asLong();
-    assertEquals(uncategorizedBefore - 3, uncategorizedAfter);
+    assertEquals(3, uncategorizedBefore);
+    assertEquals(uncategorizedBefore, uncategorizedAfter);
 
     // the real balance today: a correction brings the balance to it
     JsonNode corrected = send(auth, "POST", "/api/derived-accounts/" + id + "/balance",
@@ -171,15 +174,15 @@ class DerivedAccountsTests {
     send(auth, "POST", "/api/money-accounts/delete", "{\"name\":\"" + SOURCE + "\",\"confirm\":\"" + SOURCE + "\"}", 409);
     send(auth, "POST", "/api/money-accounts/delete", "{\"name\":\"" + SAVINGS + "\",\"confirm\":\"" + SAVINGS + "\"}", 409);
 
-    // removed: its rows go, the transfers are ordinary movements again
+    // removed: its rows go; the transfers stay transfers, since their other side is a savings pocket (Transfers)
     send(auth, "DELETE", "/api/derived-accounts/" + id, null, 204);
     assertEquals(0, get(auth, "/api/derived-accounts").size());
     for (JsonNode a : get(auth, "/api/money-accounts")) {
       assertFalse(a.get("name").asString().equals(SAVINGS));
     }
     JsonNode back = get(auth, "/api/money-accounts/" + AccountPages.idOf(SOURCE));
-    assertEquals(0, dec(back.get("monthOut")).compareTo(new BigDecimal("-95")), back.toString());
-    assertEquals(uncategorizedBefore + 1, get(auth, "/api/categories").get("uncategorized").asLong());
+    assertEquals(0, dec(back.get("monthOut")).compareTo(new BigDecimal("-20")), back.toString());
+    assertEquals(uncategorizedBefore, get(auth, "/api/categories").get("uncategorized").asLong());
   }
 
   @Test

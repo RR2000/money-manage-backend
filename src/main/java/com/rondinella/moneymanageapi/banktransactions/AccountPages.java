@@ -48,7 +48,16 @@ public class AccountPages {
   public record Movement(long id, Timestamp datetime, String description, BigDecimal amount, String currency,
                          BankTransaction.Source source, BigDecimal balance, String accountId, String account,
                          Long categoryId, String category, BankTransaction.CategorySource categorySource,
-                         boolean internalTransfer, BankTransaction.DerivedKind derivedKind) {
+                         boolean internalTransfer, BankTransaction.DerivedKind derivedKind,
+                         BankTransaction.TransferKind transferKind, BankTransaction.TransferReason transferReason,
+                         boolean transferByHand) {
+  }
+
+  /** the transfers in a search: with the rest, only them, or without them */
+  public enum TransferFilter {
+    ALL,
+    ONLY,
+    NONE
   }
 
   public record Page(List<Movement> items, boolean hasMore) {
@@ -135,6 +144,13 @@ public class AccountPages {
    */
   @Transactional(readOnly = true)
   public Page movements(String id, String q, Kind kind, boolean uncategorized, int offset, int limit) {
+    return movements(id, q, kind, uncategorized, TransferFilter.ALL, offset, limit);
+  }
+
+  /** the same, with {@code transfers}: only the transfers (between own accounts, to brokers) or none of them */
+  @Transactional(readOnly = true)
+  public Page movements(String id, String q, Kind kind, boolean uncategorized, TransferFilter transfers, int offset,
+                        int limit) {
     String name = id == null ? null : nameOf(id);
     int size = Math.max(1, Math.min(limit <= 0 ? 50 : limit, MAX_LIMIT));
     StringBuilder jpql = new StringBuilder("SELECT t FROM BankTransaction t WHERE 1 = 1");
@@ -148,6 +164,11 @@ public class AccountPages {
     }
     if (uncategorized) {
       jpql.append(" AND t.categoryId IS NULL AND t.internalTransfer = false AND t.source <> :derived");
+    }
+    if (transfers == TransferFilter.ONLY) {
+      jpql.append(" AND t.internalTransfer = true");
+    } else if (transfers == TransferFilter.NONE) {
+      jpql.append(" AND t.internalTransfer = false");
     }
     String text = q == null ? "" : q.strip();
     BigDecimal number = parseAmount(text);
@@ -183,7 +204,8 @@ public class AccountPages {
       items.add(new Movement(t.getId(), t.getDatetime(), t.getDescription(), t.getAmount(), currency, t.getSource(),
           t.getCumulativeAmount(), idOf(t.getAccount()), t.getAccount(), t.getCategoryId(),
           t.getCategoryId() == null ? null : categories.get(t.getCategoryId()), t.getCategorySource(),
-          t.isInternalTransfer(), t.getDerivedKind()));
+          t.isInternalTransfer(), t.getDerivedKind(), t.getTransferKind(), t.getTransferReason(),
+          t.getTransferSource() == BankTransaction.TransferSource.MANUAL));
     }
     return new Page(items, rows.size() > size);
   }

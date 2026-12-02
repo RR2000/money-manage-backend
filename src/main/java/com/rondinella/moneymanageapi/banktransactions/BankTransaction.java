@@ -47,6 +47,30 @@ public class BankTransaction {
     MANUAL
   }
 
+  /** A transfer: between the user's own accounts (a pocket, another bank, himself) or to and from a broker. */
+  public enum TransferKind {
+    OWN,
+    INVESTMENT
+  }
+
+  /** Who decided whether a movement is a transfer: the detection, a rule of the user, the user on this movement. */
+  public enum TransferSource {
+    AUTO,
+    RULE,
+    MANUAL
+  }
+
+  /** Why a movement is a transfer (see TransferDetector). */
+  public enum TransferReason {
+    DERIVED,
+    BROKER,
+    SAVINGS,
+    PAIR,
+    OWN_NAME,
+    RULE,
+    MANUAL
+  }
+
   @Id
   @GeneratedValue(strategy = GenerationType.IDENTITY)
   Long id;
@@ -64,9 +88,21 @@ public class BankTransaction {
   Long categoryId;
   @Enumerated(EnumType.STRING)
   CategorySource categorySource;
-  /** a move between two accounts of the same person: not spending, not income (derived savings accounts) */
+  /**
+   * a transfer: not spending, not income. For a real movement it is {@code transferKind != null} (Transfers keeps them
+   * equal); a MIRROR row of a derived savings account is one too.
+   */
   @Column(nullable = false)
   boolean internalTransfer;
+  @Enumerated(EnumType.STRING)
+  TransferKind transferKind;
+  /** null: never decided (not a transfer); MANUAL: the user's choice, which the detection keeps */
+  @Enumerated(EnumType.STRING)
+  TransferSource transferSource;
+  @Enumerated(EnumType.STRING)
+  TransferReason transferReason;
+  /** the movement of the other account with the same amount, when the transfer was found as a pair */
+  Long transferPair;
   @Enumerated(EnumType.STRING)
   DerivedKind derivedKind;
   /** for a MIRROR row: the id of the movement of the source account it comes from */
