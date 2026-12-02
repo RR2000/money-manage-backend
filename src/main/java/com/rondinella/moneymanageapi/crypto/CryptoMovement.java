@@ -30,7 +30,11 @@ public class CryptoMovement {
     WITHDRAWAL,
     SELL,
     STAKING_REWARD,
-    LEARN_REWARD
+    LEARN_REWARD,
+    /** Binance: Earn interest, airdrops, vouchers (income) */
+    EARN_REWARD,
+    /** a fee or a tax paid in a coin: its cost is lost */
+    FEE
   }
 
   @Id
