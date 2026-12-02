@@ -57,7 +57,7 @@ public class NetWorth {
    * Italian inflation from that month to the newest one, see Inflation).
    */
   public record Point(LocalDate date, BigDecimal cash, BigDecimal investments, BigDecimal realEstate,
-                      BigDecimal otherAssets, BigDecimal pension, BigDecimal debts, BigDecimal total,
+                      BigDecimal otherAssets, BigDecimal pension, BigDecimal crypto, BigDecimal debts, BigDecimal total,
                       BigDecimal realTotal) {
   }
 
@@ -76,7 +76,8 @@ public class NetWorth {
 
   /** what is in the total besides accounts and investments */
   private record Owned(List<RealEstate> estates, Map<Long, RealEstateTimeline> timelines, List<OtherAsset> others,
-                       List<Debt> debts, List<NavigableMap<LocalDate, BigDecimal>> pensions, Map<Long, Debt> debtsById) {
+                       List<Debt> debts, List<NavigableMap<LocalDate, BigDecimal>> pensions, Map<Long, Debt> debtsById,
+                       com.rondinella.moneymanageapi.crypto.Crypto.Snapshot crypto) {
   }
 
   private final DailyBalanceRepository dailyBalances;
@@ -89,15 +90,18 @@ public class NetWorth {
   private final DebtRepository debts;
   private final com.rondinella.moneymanageapi.inflation.Inflation inflation;
   private final com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds;
+  private final com.rondinella.moneymanageapi.crypto.Crypto crypto;
 
   public NetWorth(DailyBalanceRepository dailyBalances, BankTransactionRepository transactions,
                   BrokerTransactionRepository brokerTransactions, BrokerTransactionService broker,
                   RealEstateRepository realEstates, RealEstateService realEstateService,
                   OtherAssetRepository otherAssets, DebtRepository debts,
                   com.rondinella.moneymanageapi.inflation.Inflation inflation,
-                  com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds) {
+                  com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds,
+                  @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.crypto.Crypto crypto) {
     this.inflation = inflation;
     this.pensionFunds = pensionFunds;
+    this.crypto = crypto;
     this.dailyBalances = dailyBalances;
     this.transactions = transactions;
     this.brokerTransactions = brokerTransactions;
@@ -172,7 +176,8 @@ public class NetWorth {
     }
     Map<Long, Debt> debtsById = new HashMap<>();
     debts.findAll().forEach(d -> debtsById.put(d.getId(), d));
-    Owned owned = new Owned(estates, realEstateService.timelines(), others, owed, pensionFunds.euroTimelines(), debtsById);
+    Owned owned = new Owned(estates, realEstateService.timelines(), others, owed, pensionFunds.euroTimelines(), debtsById,
+        crypto.snapshot());
 
     LocalDate start = from != null ? from : firstDay(owned, today);
     if (start.isAfter(today)) {
@@ -214,8 +219,8 @@ public class NetWorth {
   /** the point with its total in euro of {@code today}'s month */
   private Point real(Point p, LocalDate today) {
     double factor = inflation.factor(java.time.YearMonth.from(p.date()), java.time.YearMonth.from(today));
-    return new Point(p.date(), p.cash(), p.investments(), p.realEstate(), p.otherAssets(), p.pension(), p.debts(),
-        p.total(),
+    return new Point(p.date(), p.cash(), p.investments(), p.realEstate(), p.otherAssets(), p.pension(), p.crypto(),
+        p.debts(), p.total(),
         p.total().multiply(BigDecimal.valueOf(factor)).setScale(2, java.math.RoundingMode.HALF_UP));
   }
 
@@ -258,8 +263,9 @@ public class NetWorth {
     for (Debt debt : owned.debts()) {
       debts = debts.subtract(com.rondinella.moneymanageapi.assets.Schedule.balance(debt, day));
     }
-    BigDecimal total = money.add(investments).add(property).add(things).add(pension).add(debts);
-    return new Point(day, money, investments, property, things, pension, debts, total, total);
+    BigDecimal coins = owned.crypto().valueOn(day);
+    BigDecimal total = money.add(investments).add(property).add(things).add(pension).add(coins).add(debts);
+    return new Point(day, money, investments, property, things, pension, coins, debts, total, total);
   }
 
   /**
@@ -310,6 +316,10 @@ public class NetWorth {
       if (fund.firstKey().isBefore(first)) {
         first = fund.firstKey();
       }
+    }
+    LocalDate coins = owned.crypto().firstDay();
+    if (coins != null && coins.isBefore(first)) {
+      first = coins;
     }
     return first.isBefore(today.minusYears(Utils.MAX_YEARS)) ? today.minusYears(Utils.MAX_YEARS) : first;
   }

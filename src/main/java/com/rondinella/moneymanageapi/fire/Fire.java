@@ -234,7 +234,8 @@ public class Fire {
     NetWorth.Point yearAgo = worth.points().isEmpty() ? now : worth.points().getFirst();
     Portfolio.Answer p = portfolio.compute(today);
     BigDecimal investments = p.totals().value();
-    BigDecimal investable = investments.add(now.cash());
+    // crypto is investable money: it can be sold any day
+    BigDecimal investable = investments.add(now.cash()).add(now.crypto());
     if (Boolean.TRUE.equals(s.includeRealEstate())) {
       investable = investable.add(now.realEstate());
     }

@@ -1,0 +1,120 @@
+package com.rondinella.moneymanageapi.crypto;
+
+import com.rondinella.moneymanageapi.common.ApiError;
+import com.rondinella.moneymanageapi.networth.NetWorth;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.NavigableMap;
+import java.util.Set;
+import java.util.TreeMap;
+import java.util.stream.Collectors;
+
+/**
+ * The crypto of the user: holdings by source and asset, their value over time, cost, gains and income, and the files of
+ * the exchanges merged in (only the rows not there yet are added). Prices: {@link CryptoPrices}.
+ */
+@Service
+public class Crypto {
+
+  public record Point(LocalDate date, BigDecimal value) {
+  }
+
+  public record Overview(String currency, LocalDate today, CryptoPortfolio.Totals totals,
+                         List<CryptoPortfolio.Holding> holdings, List<Point> history, List<String> sources,
+                         CryptoPrices.Status prices) {
+  }
+
+  /** what a file has: rows by kind, how many are there already and how many are new; the span of the new ones */
+  public record ImportResult(boolean dryRun, String source, int rows, int existing, int fresh,
+                             Map<String, Integer> byKind, LocalDate firstFresh, LocalDate lastFresh, int added) {
+  }
+
+  /** what NetWorth needs to value the crypto of every day without reading it again */
+  public record Snapshot(List<CryptoMovement> movements, Map<String, NavigableMap<LocalDate, BigDecimal>> prices) {
+
+    public BigDecimal valueOn(LocalDate day) {
+      return movements.isEmpty() ? BigDecimal.ZERO : CryptoPortfolio.valueOn(movements, prices, day);
+    }
+
+    public LocalDate firstDay() {
+      return movements.stream().map(CryptoMovement::getDay).min(Comparator.naturalOrder()).orElse(null);
+    }
+  }
+
+  private final CryptoMovementRepository movements;
+  private final CryptoPrices prices;
+  private final Map<String, CryptoImporter> importers;
+
+  public Crypto(CryptoMovementRepository movements, CryptoPrices prices, List<CryptoImporter> importers) {
+    this.movements = movements;
+    this.prices = prices;
+    this.importers = importers.stream().collect(Collectors.toMap(CryptoImporter::source, i -> i));
+  }
+
+  @Transactional(readOnly = true)
+  public Snapshot snapshot() {
+    List<CryptoMovement> all = movements.findAll();
+    Set<String> assets = all.stream().map(CryptoMovement::getAsset).collect(Collectors.toSet());
+    return new Snapshot(all, prices.prices(assets));
+  }
+
+  @Transactional(readOnly = true)
+  public Overview overview(LocalDate today) {
+    Snapshot s = snapshot();
+    List<CryptoPortfolio.Holding> holdings = CryptoPortfolio.holdings(s.movements(), s.prices(), today);
+    List<Point> history = new ArrayList<>();
+    LocalDate first = s.firstDay();
+    if (first != null) {
+      LocalDate from = first.isBefore(today.minusYears(10)) ? today.minusYears(10) : first;
+      for (LocalDate day : NetWorth.days(from, today)) {
+        history.add(new Point(day, s.valueOn(day)));
+      }
+    }
+    List<String> sources = s.movements().stream().map(CryptoMovement::getSource).distinct().sorted().toList();
+    return new Overview("EUR", today, CryptoPortfolio.totals(s.movements(), holdings, today), holdings, history, sources,
+        prices.status());
+  }
+
+  /** the file of {@code source} merged in: a dry run (the default) only counts; otherwise the new rows are added */
+  @Transactional
+  public ImportResult importFile(String source, MultipartFile file, boolean dryRun) {
+    String key = source == null || source.isBlank() ? RevolutCryptoImporter.SOURCE : source.strip().toUpperCase(Locale.ROOT);
+    CryptoImporter importer = importers.get(key);
+    if (importer == null) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, "CRYPTO_SOURCE", "CRYPTO_SOURCE");
+    }
+    List<CryptoMovement> rows;
+    try {
+      rows = importer.read(new String(file.getBytes(), StandardCharsets.UTF_8));
+    } catch (Exception e) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, "FILE_UNREADABLE", "Cannot read the " + key + " file: " + e.getMessage(),
+          Map.of("bank", key), e);
+    }
+    Set<String> there = new HashSet<>(movements.findKeys());
+    List<CryptoMovement> fresh = rows.stream().filter(m -> !there.contains(m.getKey())).toList();
+    Map<String, Integer> byKind = new TreeMap<>();
+    rows.forEach(m -> byKind.merge(m.getKind().name(), 1, Integer::sum));
+    int added = 0;
+    if (!dryRun && !fresh.isEmpty()) {
+      movements.saveAllAndFlush(fresh);
+      prices.register(fresh.stream().map(CryptoMovement::getAsset).collect(Collectors.toSet()));
+      prices.refreshInBackground();
+      added = fresh.size();
+    }
+    return new ImportResult(dryRun, key, rows.size(), rows.size() - fresh.size(), fresh.size(), byKind,
+        fresh.stream().map(CryptoMovement::getDay).min(Comparator.naturalOrder()).orElse(null),
+        fresh.stream().map(CryptoMovement::getDay).max(Comparator.naturalOrder()).orElse(null), added);
+  }
+}
