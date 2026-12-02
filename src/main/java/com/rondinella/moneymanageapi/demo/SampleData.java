@@ -73,7 +73,7 @@ public class SampleData {
     etf(today, new Random(3));
     bonds(today, new Random(5));
     plans.sample(today);
-    realEstate();
+    realEstate(today);
     otherAssetsAndDebts(today);
   }
 
@@ -205,11 +205,44 @@ public class SampleData {
         .filter(t -> !t.getDatetime().toLocalDateTime().toLocalDate().isAfter(today)).toList());
   }
 
-  private void realEstate() {
+  /**
+   * A flat bought in June 2019 (made-up cadastral data), its OMI quotes for the last four semesters and two changes:
+   * what it was like when bought, and a renovation with its cost in the semester before the last but one. Its value:
+   * the purchase price until the first quote, then the estimate, stepping up with the renovation.
+   */
+  private void realEstate(LocalDate today) {
     RealEstateDto flat = new RealEstateDto(null, "Two-room flat (example)", "1 Example Street, Milan",
-        LocalDate.of(2019, 6, 15), new BigDecimal("145000"), new BigDecimal("168000"),
+        LocalDate.of(2019, 6, 15), new BigDecimal("145000"), null,
         new BigDecimal("650"), new BigDecimal("120"), "EUR");
-    realEstateService.save(flat);
+    flat.setMunicipality("Example town");
+    flat.setMunicipalityCode("Z999");
+    flat.setCadastralSheet("1");
+    flat.setCadastralParcel("100");
+    flat.setCadastralSubunit("5");
+    flat.setCadastralCategory("A/2");
+    flat.setCadastralClass("3");
+    flat.setCadastralRooms(new BigDecimal("4.5"));
+    flat.setCadastralSurfaceM2(new BigDecimal("70"));
+    flat.setSurfaceExclUncoveredM2(new BigDecimal("66"));
+    flat.setCadastralIncome(new BigDecimal("600"));
+    flat.setOwnershipPercent(new BigDecimal("100"));
+    flat.setFloor("2");
+    flat.setYearBuilt(1975);
+    Long id = realEstateService.save(flat).getId();
+    LocalDate semester = LocalDate.of(today.getYear(), today.getMonthValue() <= 6 ? 1 : 7, 1).minusMonths(18);
+    for (int i = 0; i < 4; i++, semester = semester.plusMonths(6)) {
+      BigDecimal step = BigDecimal.valueOf(50L * i);
+      realEstateService.putQuote(id, semester.getYear(), semester.getMonthValue() == 1 ? 1 : 2,
+          new RealEstateService.QuoteRequest(new BigDecimal("2000").add(step), new BigDecimal("2400").add(step),
+              "C1"));
+    }
+    realEstateService.addChange(id, new RealEstateService.ChangeRequest(LocalDate.of(2019, 6, 15),
+        "As bought (example)", new BigDecimal("70"), "E", "FAIR", "LOW_LIFT", "GOOD", "AVERAGE", List.of()));
+    LocalDate works = semester.minusMonths(18).plusDays(40);
+    Long renovation = realEstateService.addChange(id, new RealEstateService.ChangeRequest(works,
+        "Renovation (example)", null, "C", "RENOVATED", null, null, null, null)).id();
+    realEstateService.addCost(id, renovation, new RealEstateService.CostRequest(new BigDecimal("28000"),
+        works.minusDays(20), "Works (example)", null));
   }
 
   /** a car valued three months ago, gold without a date (counted on every day), a car loan with payment and rate */

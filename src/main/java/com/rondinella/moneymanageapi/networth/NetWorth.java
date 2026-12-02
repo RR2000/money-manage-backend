@@ -14,6 +14,8 @@ import com.rondinella.moneymanageapi.common.Utils;
 import com.rondinella.moneymanageapi.common.dtos.GraphPointsDto;
 import com.rondinella.moneymanageapi.realestate.RealEstate;
 import com.rondinella.moneymanageapi.realestate.RealEstateRepository;
+import com.rondinella.moneymanageapi.realestate.RealEstateService;
+import com.rondinella.moneymanageapi.realestate.RealEstateTimeline;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
@@ -36,7 +38,8 @@ import java.util.stream.Stream;
  * The net worth of the user over time: cash (the balances of the accounts), investments (the worth of the portfolio),
  * real estate, other assets and debts, at the end of every month and today. Only euro: accounts, real estate, other
  * assets and debts in another currency are left out of the total and counted apart (nothing is converted).
- * Real estate counts from its purchase date on, another asset from the day of its estimate on (on every day without
+ * Real estate counts from its purchase date on with the value of its timeline that day, a step function, times the
+ * share owned ({@link RealEstateTimeline}); another asset from the day of its estimate on (on every day without
  * one), a debt with what is left today on every day: its past is not rebuilt (see {@link Assets}).
  */
 @Service
@@ -70,7 +73,8 @@ public class NetWorth {
   }
 
   /** what is in the total besides accounts and investments */
-  private record Owned(List<RealEstate> estates, List<OtherAsset> others, List<Debt> debts) {
+  private record Owned(List<RealEstate> estates, Map<Long, RealEstateTimeline> timelines, List<OtherAsset> others,
+                       List<Debt> debts) {
   }
 
   private final DailyBalanceRepository dailyBalances;
@@ -78,13 +82,15 @@ public class NetWorth {
   private final BrokerTransactionRepository brokerTransactions;
   private final BrokerTransactionService broker;
   private final RealEstateRepository realEstates;
+  private final RealEstateService realEstateService;
   private final OtherAssetRepository otherAssets;
   private final DebtRepository debts;
   private final com.rondinella.moneymanageapi.inflation.Inflation inflation;
 
   public NetWorth(DailyBalanceRepository dailyBalances, BankTransactionRepository transactions,
                   BrokerTransactionRepository brokerTransactions, BrokerTransactionService broker,
-                  RealEstateRepository realEstates, OtherAssetRepository otherAssets, DebtRepository debts,
+                  RealEstateRepository realEstates, RealEstateService realEstateService,
+                  OtherAssetRepository otherAssets, DebtRepository debts,
                   com.rondinella.moneymanageapi.inflation.Inflation inflation) {
     this.inflation = inflation;
     this.dailyBalances = dailyBalances;
@@ -92,6 +98,7 @@ public class NetWorth {
     this.brokerTransactions = brokerTransactions;
     this.broker = broker;
     this.realEstates = realEstates;
+    this.realEstateService = realEstateService;
     this.otherAssets = otherAssets;
     this.debts = debts;
   }
@@ -158,7 +165,7 @@ public class NetWorth {
         otherCurrencies.add(currency);
       }
     }
-    Owned owned = new Owned(estates, others, owed);
+    Owned owned = new Owned(estates, realEstateService.timelines(), others, owed);
 
     LocalDate start = from != null ? from : firstDay(owned, today);
     if (start.isAfter(today)) {
@@ -217,8 +224,10 @@ public class NetWorth {
     BigDecimal investments = invested == null ? BigDecimal.ZERO : invested.getValue();
     BigDecimal property = BigDecimal.ZERO;
     for (RealEstate estate : owned.estates()) {
-      if (Assets.counts(estate, day)) {
-        property = property.add(estate.getCurrentEstimatedValue());
+      RealEstateTimeline timeline = owned.timelines().get(estate.getId());
+      BigDecimal value = timeline == null ? null : timeline.ownedValueOn(day);
+      if (value != null) {
+        property = property.add(value);
       }
     }
     BigDecimal things = BigDecimal.ZERO;

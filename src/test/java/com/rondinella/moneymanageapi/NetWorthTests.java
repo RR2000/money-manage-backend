@@ -36,7 +36,9 @@ class NetWorthTests {
   private static final JsonMapper JSON = JsonMapper.builder().build();
   /** the balances of the two sample accounts today, the value of the sample flat, car and gold, the car loan */
   private static final BigDecimal SAMPLE_CASH = new BigDecimal("12600.25");
-  private static final BigDecimal SAMPLE_FLAT = new BigDecimal("168000");
+  /** the sample flat today (its estimate, see SampleData) and what it was bought for */
+  private static final BigDecimal SAMPLE_FLAT = new BigDecimal("193834");
+  private static final BigDecimal SAMPLE_FLAT_PRICE = new BigDecimal("145000");
   private static final BigDecimal SAMPLE_CAR = new BigDecimal("9500");
   private static final BigDecimal SAMPLE_GOLD = new BigDecimal("2400");
   private static final BigDecimal SAMPLE_LOAN = new BigDecimal("6200");
@@ -129,12 +131,12 @@ class NetWorthTests {
     assertEquals(0, BigDecimal.ZERO.compareTo(dec(old.get(5).get("realEstate"))), "no flat before June 2019");
     assertEquals(0, always.compareTo(dec(old.get(5).get("total"))), "only gold and loan before June 2019");
     assertEquals("2019-06-30", old.get(6).get("date").asString());
-    assertEquals(0, SAMPLE_FLAT.add(always).compareTo(dec(old.get(6).get("total"))), "the flat from June 2019");
+    assertEquals(0, SAMPLE_FLAT_PRICE.add(always).compareTo(dec(old.get(6).get("total"))), "the flat from June 2019");
     assertEquals(0, BigDecimal.ZERO.compareTo(dec(old.get(6).get("otherAssets")).subtract(SAMPLE_GOLD)), "no car yet");
 
     JsonNode all = json(auth, "/api/net-worth");
     assertEquals("2019-06-15", all.get("from").asString());
-    assertEquals(0, SAMPLE_FLAT.compareTo(dec(all.get("points").get(0).get("realEstate"))));
+    assertEquals(0, SAMPLE_FLAT_PRICE.compareTo(dec(all.get("points").get(0).get("realEstate"))));
 
     // a date in the future is today
     JsonNode future = json(auth, "/api/net-worth", "from", today().plusYears(1).toString());

@@ -102,10 +102,10 @@ class AssetsTests {
     JsonNode totals = a.get("totals");
     assertEquals(1, totals.size());
     assertEquals("EUR", totals.get(0).get("currency").asString());
-    same("168000", totals.get(0).get("realEstate"));
+    same("193834", totals.get(0).get("realEstate"));
     same("11900", totals.get(0).get("otherAssets"));
     same("-6200", totals.get(0).get("debts"));
-    same("173700", totals.get(0).get("net"));
+    same("199534", totals.get(0).get("net"));
   }
 
   @Test
@@ -193,7 +193,7 @@ class AssetsTests {
     JsonNode totals = a.get("totals");
     assertEquals(3, totals.size());
     assertEquals("EUR", totals.get(0).get("currency").asString());
-    same("173700", totals.get(0).get("net"));
+    same("199534", totals.get(0).get("net"));
     assertEquals("CHF", totals.get(1).get("currency").asString());
     same("300000", totals.get(1).get("realEstate"));
     assertEquals("USD", totals.get(2).get("currency").asString());

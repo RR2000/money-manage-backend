@@ -103,7 +103,7 @@ class MoneyManageApiTests {
         .andExpect(jsonPath("$", hasSize(1)));
     mvc.perform(get("/api/assets").header("Authorization", auth))
         .andExpect(status().isOk())
-        .andExpect(jsonPath("$.totals[0].realEstate").value(168000.0));
+        .andExpect(jsonPath("$.totals[0].realEstate").value(193834.0));
   }
 
   @Test
