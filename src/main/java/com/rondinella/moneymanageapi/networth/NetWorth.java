@@ -52,11 +52,13 @@ public class NetWorth {
   static final int CHANGE_DAYS = 30;
 
   /**
-   * The parts of the net worth on one day; debts are negative. {@code realTotal}: the total in euro of today (the
-   * real Italian inflation from that month to the newest one, see Inflation).
+   * The parts of the net worth on one day; debts are negative; {@code pension}: the pension funds (owned, but locked
+   * until their access age: FIRE does not count them before). {@code realTotal}: the total in euro of today (the real
+   * Italian inflation from that month to the newest one, see Inflation).
    */
   public record Point(LocalDate date, BigDecimal cash, BigDecimal investments, BigDecimal realEstate,
-                      BigDecimal otherAssets, BigDecimal debts, BigDecimal total, BigDecimal realTotal) {
+                      BigDecimal otherAssets, BigDecimal pension, BigDecimal debts, BigDecimal total,
+                      BigDecimal realTotal) {
   }
 
   /** What is not in the total because it is not in euro: how many of each, and their currencies. */
@@ -74,7 +76,7 @@ public class NetWorth {
 
   /** what is in the total besides accounts and investments */
   private record Owned(List<RealEstate> estates, Map<Long, RealEstateTimeline> timelines, List<OtherAsset> others,
-                       List<Debt> debts) {
+                       List<Debt> debts, List<NavigableMap<LocalDate, BigDecimal>> pensions) {
   }
 
   private final DailyBalanceRepository dailyBalances;
@@ -86,13 +88,16 @@ public class NetWorth {
   private final OtherAssetRepository otherAssets;
   private final DebtRepository debts;
   private final com.rondinella.moneymanageapi.inflation.Inflation inflation;
+  private final com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds;
 
   public NetWorth(DailyBalanceRepository dailyBalances, BankTransactionRepository transactions,
                   BrokerTransactionRepository brokerTransactions, BrokerTransactionService broker,
                   RealEstateRepository realEstates, RealEstateService realEstateService,
                   OtherAssetRepository otherAssets, DebtRepository debts,
-                  com.rondinella.moneymanageapi.inflation.Inflation inflation) {
+                  com.rondinella.moneymanageapi.inflation.Inflation inflation,
+                  com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds) {
     this.inflation = inflation;
+    this.pensionFunds = pensionFunds;
     this.dailyBalances = dailyBalances;
     this.transactions = transactions;
     this.brokerTransactions = brokerTransactions;
@@ -165,7 +170,7 @@ public class NetWorth {
         otherCurrencies.add(currency);
       }
     }
-    Owned owned = new Owned(estates, realEstateService.timelines(), others, owed);
+    Owned owned = new Owned(estates, realEstateService.timelines(), others, owed, pensionFunds.euroTimelines());
 
     LocalDate start = from != null ? from : firstDay(owned, today);
     if (start.isAfter(today)) {
@@ -207,7 +212,8 @@ public class NetWorth {
   /** the point with its total in euro of {@code today}'s month */
   private Point real(Point p, LocalDate today) {
     double factor = inflation.factor(java.time.YearMonth.from(p.date()), java.time.YearMonth.from(today));
-    return new Point(p.date(), p.cash(), p.investments(), p.realEstate(), p.otherAssets(), p.debts(), p.total(),
+    return new Point(p.date(), p.cash(), p.investments(), p.realEstate(), p.otherAssets(), p.pension(), p.debts(),
+        p.total(),
         p.total().multiply(BigDecimal.valueOf(factor)).setScale(2, java.math.RoundingMode.HALF_UP));
   }
 
@@ -236,13 +242,20 @@ public class NetWorth {
         things = things.add(asset.getEstimatedValue());
       }
     }
+    BigDecimal pension = BigDecimal.ZERO;
+    for (NavigableMap<LocalDate, BigDecimal> fund : owned.pensions()) {
+      Map.Entry<LocalDate, BigDecimal> last = fund.floorEntry(day);
+      if (last != null) {
+        pension = pension.add(last.getValue());
+      }
+    }
     // what is left today, also on the days before: the past of a debt is not known
     BigDecimal debts = BigDecimal.ZERO;
     for (Debt debt : owned.debts()) {
       debts = debts.subtract(debt.getBalance());
     }
-    BigDecimal total = money.add(investments).add(property).add(things).add(debts);
-    return new Point(day, money, investments, property, things, debts, total, total);
+    BigDecimal total = money.add(investments).add(property).add(things).add(pension).add(debts);
+    return new Point(day, money, investments, property, things, pension, debts, total, total);
   }
 
   /**
@@ -287,6 +300,11 @@ public class NetWorth {
     for (OtherAsset asset : owned.others()) {
       if (asset.getValuedOn() != null && asset.getValuedOn().isBefore(first)) {
         first = asset.getValuedOn();
+      }
+    }
+    for (NavigableMap<LocalDate, BigDecimal> fund : owned.pensions()) {
+      if (fund.firstKey().isBefore(first)) {
+        first = fund.firstKey();
       }
     }
     return first.isBefore(today.minusYears(Utils.MAX_YEARS)) ? today.minusYears(Utils.MAX_YEARS) : first;

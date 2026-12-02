@@ -18,7 +18,32 @@ class FireProjectionTests {
 
   private static Fire.Inputs inputs(double investable, double basis, double expenses, double saving, double pension,
                                     Integer pensionAge) {
-    return new Fire.Inputs(START, BORN, investable, basis, expenses, 0.035, saving, 0, pension, pensionAge);
+    return new Fire.Inputs(START, BORN, investable, basis, expenses, 0.035, saving, 0, pension, pensionAge, Fire.Pot.NONE);
+  }
+
+  private static Fire.Inputs withPot(double investable, double saving, Fire.Pot pot) {
+    return new Fire.Inputs(START, BORN, investable, investable, 21000, 0.035, saving, 0, 0, null, pot);
+  }
+
+  @Test
+  void aPensionFundCountsOnlyFromItsAccessAge() {
+    // without the fund: FI some day; a fund that opens at 67 (April 2067) cannot make it earlier than that
+    int alone = Fire.path(withPot(50000, 1000, Fire.Pot.NONE), 0.04).fiMonth();
+    Fire.Pot fund = new Fire.Pot(6000, 170, 67);
+    Fire.Path withFund = Fire.path(withPot(50000, 1000, fund), 0.04);
+    int opens = (2067 - 2026) * 12 + (4 - 12);
+    assertTrue(alone > 0 && alone < opens, "FI before 67 without the fund: " + alone);
+    assertEquals(alone, withFund.fiMonth(), "before its access age the fund is not money to live on");
+    assertEquals(Fire.path(withPot(50000, 1000, Fire.Pot.NONE), 0.04).values()[opens - 1],
+        withFund.values()[opens - 1], 0.001, "not in the values before it opens");
+    assertTrue(withFund.values()[opens] > Fire.path(withPot(50000, 1000, Fire.Pot.NONE), 0.04).values()[opens] + 6000,
+        "from the access age it is there, grown");
+    // little saved: only the fund, once open, brings FI, and not before 67
+    int late = Fire.path(withPot(0, 0, new Fire.Pot(400000, 0, 67)), 0.04).fiMonth();
+    assertEquals(opens, late);
+    // no birth date: the age is never known, the fund never counts
+    Fire.Inputs noBirth = new Fire.Inputs(START, null, 0, 0, 21000, 0.035, 0, 0, 0, null, new Fire.Pot(400000, 0, 67));
+    assertEquals(-1, Fire.path(noBirth, 0.04).fiMonth());
   }
 
   @Test
