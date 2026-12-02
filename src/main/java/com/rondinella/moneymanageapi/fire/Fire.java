@@ -80,7 +80,7 @@ public class Fire {
                       BigDecimal cash, BigDecimal realEstate, BigDecimal otherAssets, BigDecimal debts,
                       BigDecimal investable, Double gainShare, BigDecimal actualMonthlySaving, Double historicalXirr,
                       Double historicalRealXirr, Inflation.Info inflation, PensionPot pensionFund,
-                      BigDecimal receivables) {
+                      BigDecimal liquidOtherAssets) {
   }
 
   public record Scenario(String key, BigDecimal rate, String fiMonth, Integer age, BigDecimal fiNumber) {
@@ -238,12 +238,13 @@ public class Fire {
     if (Boolean.TRUE.equals(s.includeRealEstate())) {
       investable = investable.add(now.realEstate());
     }
-    // credits (money lent, coming back) are always investable; with the other assets they are in those already
-    BigDecimal receivables = assets.receivables(today);
+    // credits (money lent, coming back) and cash-like other assets are always investable; with the other assets they
+    // are in those already
+    BigDecimal liquidOthers = assets.liquidOthers(today);
     if (Boolean.TRUE.equals(s.includeOtherAssets())) {
       investable = investable.add(now.otherAssets());
     } else {
-      investable = investable.add(receivables);
+      investable = investable.add(liquidOthers);
     }
     if (!Boolean.FALSE.equals(s.includeDebts())) {
       investable = investable.add(now.debts());
@@ -253,7 +254,7 @@ public class Fire {
     return new Facts(months, fixedYearly, variableYearly, fixedYearly.add(variableYearly), spend, check, investments,
         now.cash(), now.realEstate(), now.otherAssets(), now.debts(), investable.max(BigDecimal.ZERO),
         p.totals().gainShare(), actualSaving, p.performance().xirr(), p.performance().realXirr(), inflation.info(),
-        pensionPot(s, today), receivables);
+        pensionPot(s, today), liquidOthers);
   }
 
   /** the pension funds as a locked pot; null when there is none */

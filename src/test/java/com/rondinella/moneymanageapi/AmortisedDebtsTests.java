@@ -89,7 +89,7 @@ class AmortisedDebtsTests {
 
     // FIRE: the credit is money that comes back, the loan is subtracted
     JsonNode facts = call(auth, "GET", "/api/fire", null, 200).get("facts");
-    assertEquals(left, facts.get("receivables").asDouble(), 0.001);
+    assertEquals(left, facts.get("liquidOtherAssets").asDouble(), 0.001);
     assertEquals(0, facts.get("investable").decimalValue().signum(), facts.toString());
 
     // the checks

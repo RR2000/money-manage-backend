@@ -255,14 +255,18 @@ public class Assets {
     return byId;
   }
 
-  /** the credits (RECEIVABLE) in euro on {@code today}: money that comes back, for FIRE */
+  /**
+   * the other assets in euro that are money, on {@code today}, for FIRE: credits (RECEIVABLE, money that comes back)
+   * and cash-like ones (CASH, e.g. a stablecoin or foreign cash)
+   */
   @Transactional(readOnly = true)
-  public BigDecimal receivables(LocalDate today) {
+  public BigDecimal liquidOthers(LocalDate today) {
     Map<Long, Debt> byId = debtsById();
     BigDecimal sum = BigDecimal.ZERO;
     for (OtherAsset a : others.findAll()) {
       BigDecimal value = Schedule.valueOn(a, byId, today);
-      if ("RECEIVABLE".equals(a.getKind()) && EURO.equals(currencyOf(a.getCurrency())) && value != null) {
+      if (("RECEIVABLE".equals(a.getKind()) || "CASH".equals(a.getKind())) && EURO.equals(currencyOf(a.getCurrency()))
+          && value != null) {
         sum = sum.add(value);
       }
     }
