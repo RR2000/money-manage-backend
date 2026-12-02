@@ -23,9 +23,13 @@ public class ImportsController {
   @PostMapping(value = "/revolut/merge", consumes = "multipart/form-data")
   public RevolutMergeImport.Result revolutMerge(@RequestParam MultipartFile file,
                                                 @RequestParam(required = false) String accountId,
+                                                @RequestParam(required = false) String account,
                                                 @RequestParam(required = false) String newAccount,
                                                 @RequestParam(required = false) String product,
                                                 @RequestParam(defaultValue = "true") boolean dryRun) {
-    return merge.merge(file, accountId, newAccount, product, dryRun);
+    // the account by the id of its page, or by its name
+    String id = accountId != null && !accountId.isBlank() ? accountId
+        : account != null && !account.isBlank() ? AccountPages.idOf(account.strip()) : null;
+    return merge.merge(file, id, newAccount, product, dryRun);
   }
 }
