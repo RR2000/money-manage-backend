@@ -52,27 +52,17 @@ public class RevolutMergeImport {
     this.categorizer = categorizer;
   }
 
+  /** the account the rows go into: its name, and whether it is made by the merge */
+  public record Target(String account, boolean creating) {
+  }
+
   /**
    * Into the account {@code accountId} (one that is there), or into a new account named {@code newAccount} (e.g. a
    * pocket the bank does not share: its balance of today is then the one of the last row of the file).
    */
   @Transactional
   public Result merge(MultipartFile file, String accountId, String newAccount, String product, boolean dryRun) {
-    List<String> accounts = transactions.findDistinctAccounts();
-    String account;
-    boolean creating = accountId == null || accountId.isBlank();
-    if (creating) {
-      account = newAccount == null ? "" : newAccount.strip();
-      if (account.isEmpty() || account.length() > 100) {
-        throw new ApiError(HttpStatus.BAD_REQUEST, "ACCOUNT_NAME", "ACCOUNT_NAME");
-      }
-      if (accounts.stream().anyMatch(a -> a.equalsIgnoreCase(account))) {
-        throw new ApiError(HttpStatus.CONFLICT, "ACCOUNT_EXISTS", "ACCOUNT_EXISTS");
-      }
-    } else {
-      account = accounts.stream().filter(a -> AccountPages.idOf(a).equals(accountId)).findFirst()
-          .orElseThrow(() -> new ApiError(HttpStatus.BAD_REQUEST, "ACCOUNT_NOT_FOUND", "ACCOUNT_NOT_FOUND"));
-    }
+    Target target = target(accountId, newAccount);
     List<RevolutMerge.Row> rows;
     try {
       rows = RevolutMerge.parse(new String(file.getBytes(), StandardCharsets.UTF_8));
@@ -80,6 +70,34 @@ public class RevolutMergeImport {
       throw new ApiError(HttpStatus.BAD_REQUEST, "FILE_UNREADABLE", "Cannot read the Revolut statement: " + e.getMessage(),
           Map.of("bank", "Revolut"), e);
     }
+    return merge(target, rows, product, dryRun);
+  }
+
+  /** the account {@code accountId} (by the id of its page), or a new one named {@code newAccount} */
+  public Target target(String accountId, String newAccount) {
+    List<String> accounts = transactions.findDistinctAccounts();
+    if (accountId == null || accountId.isBlank()) {
+      String account = newAccount == null ? "" : newAccount.strip();
+      if (account.isEmpty() || account.length() > 100) {
+        throw new ApiError(HttpStatus.BAD_REQUEST, "ACCOUNT_NAME", "ACCOUNT_NAME");
+      }
+      if (accounts.stream().anyMatch(a -> a.equalsIgnoreCase(account))) {
+        throw new ApiError(HttpStatus.CONFLICT, "ACCOUNT_EXISTS", "ACCOUNT_EXISTS");
+      }
+      return new Target(account, true);
+    }
+    return new Target(accounts.stream().filter(a -> AccountPages.idOf(a).equals(accountId)).findFirst()
+        .orElseThrow(() -> new ApiError(HttpStatus.BAD_REQUEST, "ACCOUNT_NOT_FOUND", "ACCOUNT_NOT_FOUND")), false);
+  }
+
+  /**
+   * The rows of {@code product} (null: the current account of the file) merged into the target: only the missing
+   * ones added, and only when not a dry run.
+   */
+  @Transactional
+  public Result merge(Target target, List<RevolutMerge.Row> rows, String product, boolean dryRun) {
+    String account = target.account();
+    boolean creating = target.creating();
     // the products of the file (sections of a statement), and the one merged: the one asked, else the current account
     Map<String, Integer> products = new java.util.TreeMap<>();
     rows.forEach(r -> products.merge(r.product(), 1, Integer::sum));
