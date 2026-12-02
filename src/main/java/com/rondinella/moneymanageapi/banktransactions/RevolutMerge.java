@@ -6,11 +6,11 @@ import com.opencsv.exceptions.CsvValidationException;
 import java.io.IOException;
 import java.io.StringReader;
 import java.math.BigDecimal;
-import java.time.Duration;
 import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.time.format.DateTimeParseException;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.HashMap;
@@ -28,7 +28,7 @@ import java.util.regex.Pattern;
  * of the file and of the account in, a plan out; nothing is read or written here.
  * <p>
  * A row of the file and a movement are the same when they have the same currency and the same amount (or the amount
- * less the fee), are at most {@link #DAYS} days apart (from the started or the completed date of the row), and each is
+ * less the fee), are at most {@link #DAYS} calendar days apart (from the started or the completed day of the row), and each is
  * the other's best candidate by description (words in common). A row with no candidate is missing; one whose best
  * candidates tie, or whose best candidate is taken by another row, is left out for a look by hand. Only COMPLETED rows
  * of the chosen product count; the others (reverted, declined, pending, other products) are only counted.
@@ -281,8 +281,10 @@ public final class RevolutMerge {
     if (!amount) {
       return false;
     }
+    // calendar days, not hours: the statement with sections has only the day (the row is put at noon), so a movement
+    // two days later in the evening is still within reach
     for (LocalDateTime t : Arrays.asList(r.started(), r.completed())) {
-      if (t != null && Math.abs(Duration.between(t, e.datetime()).toHours()) <= DAYS * 24L) {
+      if (t != null && Math.abs(ChronoUnit.DAYS.between(t.toLocalDate(), e.datetime().toLocalDate())) <= DAYS) {
         return true;
       }
     }
