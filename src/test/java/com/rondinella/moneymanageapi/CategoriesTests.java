@@ -368,4 +368,26 @@ class CategoriesTests {
     assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + schema + ".category_rule", Integer.class));
     jdbc.execute("DROP SCHEMA " + schema + " CASCADE");
   }
+
+  @Test
+  void aFixedCostCanBeAnEstimate() throws Exception {
+    String auth = register(false);
+    upload(auth, "[" + movement("Conto_stima", "2025-01-10", "BONIFICO CONDOMINIO ESEMPIO", "-300") + ","
+        + movement("Conto_stima", today().minusMonths(2).withDayOfMonth(5).toString(), "BONIFICO CONDOMINIO ESEMPIO", "-300") + "]");
+    JsonNode condo = send(post("/api/categories"), auth, "{\"name\":\"Condominio\",\"fixed\":true,\"estimatedYearly\":2684}", 201);
+    long id = condo.get("id").asLong();
+    same("2684", condo.get("estimatedYearly"));
+    send(post("/api/categories/rules"), auth, "{\"categoryId\":" + id + ",\"pattern\":\"condominio esempio\"}", 201);
+    send(post("/api/categories/apply"), auth, "{\"dryRun\":false}", 200);
+    JsonNode cost = read(auth, "/api/fixed-costs").get("categories").get(0);
+    assertTrue(cost.get("estimate").asBoolean());
+    same("2684", cost.get("yearly"));
+    same("223.67", cost.get("monthly"));
+    // only a fixed category, only more than 0; without it the payments count again
+    refused(post("/api/categories"), auth, "{\"name\":\"Spesa\",\"fixed\":false,\"estimatedYearly\":100}", "ESTIMATE");
+    refused(put("/api/categories/{id}", id), auth, "{\"name\":\"Condominio\",\"fixed\":true,\"estimatedYearly\":-1}", "ESTIMATE");
+    JsonNode plain = send(put("/api/categories/{id}", id), auth, "{\"name\":\"Condominio\",\"fixed\":true}", 200);
+    assertTrue(plain.get("estimatedYearly") == null || plain.get("estimatedYearly").isNull());
+    assertFalse(read(auth, "/api/fixed-costs").get("categories").get(0).get("estimate").asBoolean());
+  }
 }

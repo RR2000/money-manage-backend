@@ -28,7 +28,8 @@ import java.util.stream.Collectors;
  *   <li>Period: the last N complete months (this month is not complete), starting later when the data start later: a
  *   month counts only if the oldest movement of any account is on its first day or before.</li>
  *   <li>Spent in a category: what went out minus what came back (a refund), in euro. Monthly = spent / months, yearly
- *   = monthly x 12, also for the costs paid once a year: the average spreads them over the months.</li>
+ *   = monthly x 12, also for the costs paid once a year: the average spreads them over the months. A category with an
+ *   estimate given by hand (a yearly amount) counts that instead: a twelfth of it every month of the period.</li>
  *   <li>To set aside every month: the monthly average of all the fixed costs, rounded up to the next
  *   {@link #STEP} euro.</li>
  *   <li>This month: what went out so far, against the average.</li>
@@ -84,8 +85,9 @@ public class FixedCosts {
   public record Row(LocalDate day, BigDecimal amount, String currency, long categoryId, Long ruleId) {
   }
 
+  /** {@code estimate}: the amounts are the estimate given by hand, not the payments (still counted in movements) */
   public record CategoryCost(long id, String name, BigDecimal total, BigDecimal monthly, BigDecimal yearly,
-                             BigDecimal thisMonth, int movements) {
+                             BigDecimal thisMonth, int movements, boolean estimate) {
   }
 
   public record OtherCurrency(String currency, BigDecimal total, BigDecimal monthly, BigDecimal yearly,
@@ -238,11 +240,16 @@ public class FixedCosts {
     BigDecimal totalMonth = BigDecimal.ZERO;
     for (Category c : fixed) {
       BigDecimal s = spent.getOrDefault(c.getId(), BigDecimal.ZERO);
+      // an estimate given by hand stands for the payments: a twelfth of it for every month of the period
+      boolean estimate = c.getEstimatedYearly() != null && used > 0;
+      if (estimate) {
+        s = c.getEstimatedYearly().multiply(BigDecimal.valueOf(used)).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+      }
       BigDecimal m = month.getOrDefault(c.getId(), BigDecimal.ZERO);
       total = total.add(s);
       totalMonth = totalMonth.add(m);
       costs.add(new CategoryCost(c.getId(), c.getName(), money(s), monthly(s, used), yearly(s, used), money(m),
-          counts.getOrDefault(c.getId(), 0)));
+          counts.getOrDefault(c.getId(), 0), estimate));
     }
     costs.sort(Comparator.comparing((CategoryCost c) -> c.monthly() == null ? BigDecimal.ZERO : c.monthly()).reversed()
         .thenComparing(c -> c.name().toLowerCase()));
