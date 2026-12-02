@@ -69,6 +69,40 @@ public final class Schedule {
     return planned != null ? planned : d.getBalance();
   }
 
+  /** what is left after {@code k} instalments (0 to all) */
+  static BigDecimal afterInstalments(Debt d, int k) {
+    int n = Math.max(0, Math.min(k, d.getPayments()));
+    if (n >= d.getPayments()) {
+      return BigDecimal.ZERO;
+    }
+    double p = d.getPrincipal().doubleValue();
+    double a = d.getMonthlyPayment().doubleValue();
+    double r = d.getAnnualRate() == null ? 0 : d.getAnnualRate().doubleValue() / 1200;
+    double left = r == 0 ? p - n * a : p * Math.pow(1 + r, n) - a * (Math.pow(1 + r, n) - 1) / r;
+    return BigDecimal.valueOf(Math.max(0, left)).setScale(2, RoundingMode.HALF_UP);
+  }
+
+  /**
+   * The principal in {@code repaid} money paid back on a debt's plan by {@code day}: the money goes to the instalments
+   * in order (each split into principal and interest by the plan), never more principal than the instalments due by then
+   * (an overpayment is interest). Underpaid instalments leave principal not repaid yet (arrears).
+   */
+  static BigDecimal principalIn(Debt d, BigDecimal repaid, LocalDate day) {
+    if (!planned(d) || repaid.signum() <= 0) {
+      return BigDecimal.ZERO;
+    }
+    BigDecimal instalment = d.getMonthlyPayment();
+    int full = repaid.divide(instalment, 0, RoundingMode.DOWN).intValue();
+    BigDecimal part = repaid.subtract(instalment.multiply(BigDecimal.valueOf(full)));
+    BigDecimal principal = d.getPrincipal().subtract(afterInstalments(d, full));
+    if (full < d.getPayments() && part.signum() > 0) {
+      BigDecimal next = afterInstalments(d, full).subtract(afterInstalments(d, full + 1));
+      principal = principal.add(next.multiply(part).divide(instalment, 2, RoundingMode.HALF_UP));
+    }
+    BigDecimal due = d.getPrincipal().subtract(afterInstalments(d, paidBy(d, day)));
+    return principal.min(due).max(BigDecimal.ZERO);
+  }
+
   /** the day of the last instalment */
   public static LocalDate lastPayment(Debt d) {
     return d.getFirstPayment().plusMonths(d.getPayments() - 1L);

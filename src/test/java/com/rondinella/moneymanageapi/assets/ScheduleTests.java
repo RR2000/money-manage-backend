@@ -110,4 +110,30 @@ class ScheduleTests {
     same("460.98", today.repaid());
     same("22539.02", today.left());
   }
+
+  @Test
+  void moneyLentOnALoanComesBackAsPrincipalAndInterest() {
+    // borrowed 20000 and lent on to the parents; they pay the instalments: only the principal lowers the credit
+    Debt d = loan("5");
+    d.setDisbursedOn(LocalDate.of(2026, 1, 10));
+    OtherAsset credit = new OtherAsset();
+    credit.setId(8L);
+    credit.setKind("RECEIVABLE");
+    credit.setFollowsDebtId(1L);
+    credit.setGivenText("prestito a esempio");
+    credit.setRepaidText("restituzione rata");
+    var moves = java.util.List.of(
+        move("2026-01-12", "-20000", "Prestito a esempio"),
+        move("2026-03-16", "377.42", "Restituzione rata 1"),
+        move("2026-04-16", "377.42", "Restituzione rata 2"));
+    var credits = CreditMovements.of(java.util.List.of(credit), moves, Map.of(1L, d));
+    // two instalments paid: what is left of the credit is what is left of the debt
+    CreditMovements.Sums s = CreditMovements.on(credits.get(8L), LocalDate.of(2026, 4, 20));
+    same(Schedule.balance(d, LocalDate.of(2026, 4, 20)).toPlainString(), s.left());
+    same("754.84", s.repaid().add(s.interest()));
+    // the third is due on 15/05 and not paid: the credit shows the arrears (above the debt)
+    CreditMovements.Sums late = CreditMovements.on(credits.get(8L), LocalDate.of(2026, 5, 20));
+    assertEquals(1, late.left().compareTo(Schedule.balance(d, LocalDate.of(2026, 5, 20))));
+    same(s.left().toPlainString(), late.left());
+  }
 }

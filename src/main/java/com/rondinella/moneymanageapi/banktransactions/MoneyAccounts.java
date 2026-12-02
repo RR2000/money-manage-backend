@@ -33,11 +33,12 @@ public class MoneyAccounts {
 
   /**
    * One money account: rows by source, first and last day, whether a bank account imports into it, the id of its
-   * page (a hash of the name, see {@link AccountPages#idOf}), the last known balance and its currency (the most used).
+   * page (a hash of the name, see {@link AccountPages#idOf}), the last known balance and its currency (the most used);
+   * {@code balanceEur}: that balance in euro at today's ECB rate (null for euro accounts and currencies without a rate).
    */
   public record Summary(String name, long rows, long fileRows, long manualRows, long bankRows, LocalDate firstDate,
                        LocalDate lastDate, boolean linked, String id, BigDecimal balance, String currency,
-                       boolean derived) {
+                       boolean derived, BigDecimal balanceEur) {
   }
 
   public record Deleted(String name, long rows) {
@@ -48,10 +49,12 @@ public class MoneyAccounts {
   private final BankLinkAccountRepository bankAccounts;
   private final TransactionTemplate transaction;
   private final EntityManager em;
+  private final com.rondinella.moneymanageapi.fx.FxRates rates;
 
   public MoneyAccounts(BankTransactionRepository transactions, DailyBalanceRepository dailyBalances,
                        BankLinkAccountRepository bankAccounts, PlatformTransactionManager transactionManager,
-                       EntityManager em) {
+                       EntityManager em, com.rondinella.moneymanageapi.fx.FxRates rates) {
+    this.rates = rates;
     this.em = em;
     this.transactions = transactions;
     this.dailyBalances = dailyBalances;
@@ -90,9 +93,16 @@ public class MoneyAccounts {
       currencies.putIfAbsent((String) row[0], (String) row[1]);
     }
     Set<String> derived = derived();
-    counts.forEach((name, c) -> result.add(new Summary(name, c[0] + c[1] + c[2] + c[3], c[0], c[1], c[2],
-        day(days.get(name)[0]), day(days.get(name)[1]), linked.contains(name), AccountPages.idOf(name),
-        balance(name), currencies.getOrDefault(name, "EUR"), derived.contains(name))));
+    com.rondinella.moneymanageapi.fx.FxRates.Table fx = rates.table();
+    LocalDate today = LocalDate.now(AccountPages.ZONE);
+    counts.forEach((name, c) -> {
+      String currency = currencies.getOrDefault(name, "EUR");
+      BigDecimal balance = balance(name);
+      result.add(new Summary(name, c[0] + c[1] + c[2] + c[3], c[0], c[1], c[2],
+          day(days.get(name)[0]), day(days.get(name)[1]), linked.contains(name), AccountPages.idOf(name),
+          balance, currency, derived.contains(name),
+          "EUR".equalsIgnoreCase(currency) ? null : fx.toEuro(balance, currency, today)));
+    });
     result.sort(Comparator.comparing(Summary::name, String.CASE_INSENSITIVE_ORDER).thenComparing(Summary::name));
     return result;
   }

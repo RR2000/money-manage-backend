@@ -113,11 +113,13 @@ public class Fire {
   private final EntityManager em;
   private final com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds;
   private final com.rondinella.moneymanageapi.assets.Assets assets;
+  private final com.rondinella.moneymanageapi.fx.FxRates rates;
 
   public Fire(FireSettingsRepository settings, FixedCosts fixedCosts, Portfolio portfolio, NetWorth netWorth,
               Inflation inflation, CategoryRepository categories, EntityManager em,
               com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds,
-              com.rondinella.moneymanageapi.assets.Assets assets) {
+              com.rondinella.moneymanageapi.assets.Assets assets, com.rondinella.moneymanageapi.fx.FxRates rates) {
+    this.rates = rates;
     this.pensionFunds = pensionFunds;
     this.assets = assets;
     this.settings = settings;
@@ -211,15 +213,22 @@ public class Fire {
         .setParameter("to", Timestamp.valueOf(today.plusDays(1).atStartOfDay())).getResultList();
     Map<Long, BigDecimal> byCategory = new HashMap<>();
     BigDecimal variable = BigDecimal.ZERO;
+    // money out in another currency: in euro at the ECB rate of its day (left out when the currency has no rate)
+    com.rondinella.moneymanageapi.fx.FxRates.Table fx = rates.table();
     for (BankTransaction t : rows) {
       if (t.getSource() == BankTransaction.Source.DERIVED || (t.getCategoryId() != null && fixedIds.contains(t.getCategoryId()))
-          || excludedMovements.contains(t.getId()) || (t.getCurrency() != null && !FixedCosts.EURO.equals(t.getCurrency()))) {
+          || excludedMovements.contains(t.getId())) {
+        continue;
+      }
+      BigDecimal out = t.getCurrency() == null || FixedCosts.EURO.equals(t.getCurrency()) ? t.getAmount().negate()
+          : fx.toEuro(t.getAmount().negate(), t.getCurrency(), t.getDatetime().toLocalDateTime().toLocalDate());
+      if (out == null) {
         continue;
       }
       Long key = t.getCategoryId() == null ? -1L : t.getCategoryId();
-      byCategory.merge(key, t.getAmount().negate(), BigDecimal::add);
+      byCategory.merge(key, out, BigDecimal::add);
       if (!excludedCategories.contains(key)) {
-        variable = variable.add(t.getAmount().negate());
+        variable = variable.add(out);
       }
     }
     BigDecimal toYear = BigDecimal.valueOf(12).divide(BigDecimal.valueOf(months), 8, RoundingMode.HALF_UP);
@@ -250,8 +259,12 @@ public class Fire {
     if (!Boolean.FALSE.equals(s.includeDebts())) {
       investable = investable.add(now.debts());
     }
-    BigDecimal actualSaving = now.cash().subtract(yearAgo.cash()).add(p.performance().netInLastYear())
-        .divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+    // saved in the last year: the change of cash, plus the money put into investments, plus the change of what is owed
+    // to the user (credits, money lent) less the change of what the user owes (debts): money borrowed and lent on is 0
+    BigDecimal credits = liquidOthers.subtract(assets.liquidOthers(yearAgo.date()));
+    BigDecimal owed = now.debts().subtract(yearAgo.debts());
+    BigDecimal actualSaving = now.cash().subtract(yearAgo.cash()).add(p.performance().netInLastYear()).add(credits)
+        .add(owed).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
     return new Facts(months, fixedYearly, variableYearly, fixedYearly.add(variableYearly), spend, check, investments,
         now.cash(), now.realEstate(), now.otherAssets(), now.debts(), investable.max(BigDecimal.ZERO),
         p.totals().gainShare(), actualSaving, p.performance().xirr(), p.performance().realXirr(), inflation.info(),
