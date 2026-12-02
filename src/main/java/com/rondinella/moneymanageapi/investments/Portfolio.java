@@ -108,6 +108,10 @@ public class Portfolio {
   public record Targets(List<Target> targets, BigDecimal unassignedPercent) {
   }
 
+  /** one sale of an ISIN traded in euro: its day and realised gain (negative: a loss), with the fees */
+  public record Sale(String isin, LocalDate day, BigDecimal gain) {
+  }
+
   /** What the trades of one ISIN add up to, and how they went day by day. */
   private static final class Book {
     BigDecimal quantity = BigDecimal.ZERO;
@@ -123,6 +127,7 @@ public class Portfolio {
     final NavigableMap<LocalDate, BigDecimal> quantityByDay = new TreeMap<>();
     final NavigableMap<LocalDate, BigDecimal> netInByDay = new TreeMap<>();
     final NavigableMap<LocalDate, BigDecimal> tradePrice = new TreeMap<>();
+    final List<Sale> sales = new ArrayList<>();
 
     boolean held() {
       return quantity.signum() > 0;
@@ -238,6 +243,42 @@ public class Portfolio {
         new Excluded(excludedCount, List.copyOf(otherCurrencies), withoutPrice));
   }
 
+  /** every sale of the ISINs traded in euro, oldest first (for the taxes on realised gains) */
+  @Transactional(readOnly = true)
+  public List<Sale> sales() {
+    List<Sale> out = new ArrayList<>();
+    for (String isin : transactions.findDistinctIsin()) {
+      Book book = book(transactions.findByIsinOrderByDatetime(isin));
+      if (CURRENCY.equals(book.currency)) {
+        out.addAll(book.sales);
+      }
+    }
+    out.sort(Comparator.comparing(Sale::day));
+    return out;
+  }
+
+  /**
+   * The unrealised gain of every position in the total (in euro, with a price), as on the investments page; from the
+   * database only, no price is asked for.
+   */
+  @Transactional(readOnly = true)
+  public List<BigDecimal> unrealisedGains() {
+    List<BigDecimal> out = new ArrayList<>();
+    for (String isin : transactions.findDistinctIsin()) {
+      Book book = book(transactions.findByIsinOrderByDatetime(isin));
+      if (!book.held() || !CURRENCY.equals(book.currency)) {
+        continue;
+      }
+      Instruments.View view = instruments.view(isin);
+      String quote = view.quoteCurrency();
+      if ((quote != null && !CURRENCY.equalsIgnoreCase(quote)) || view.lastPrice() == null) {
+        continue;
+      }
+      out.add(money(book.quantity.multiply(view.lastPrice())).subtract(money(book.cost)));
+    }
+    return out;
+  }
+
   /** The trades of one ISIN, oldest first, by weighted average cost. */
   private static Book book(List<BrokerTransaction> trades) {
     Book book = new Book();
@@ -272,6 +313,8 @@ public class Portfolio {
           book.cost = BigDecimal.ZERO;
         }
         book.realized = book.realized.add(proceeds.subtract(basis));
+        book.sales.add(new Sale(t.getIsin(), t.getDatetime().toLocalDateTime().toLocalDate(),
+            money(proceeds.subtract(basis))));
         book.sold = book.sold.add(proceeds);
         cash = proceeds;
       }

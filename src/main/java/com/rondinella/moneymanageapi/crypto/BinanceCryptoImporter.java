@@ -24,8 +24,10 @@ import java.util.Set;
  * read): one row per change of a coin's balance, a trade being several rows at the same time (bought, sold, fee).
  * <ul>
  *   <li>Moves inside the account are not movements: Spot, Funding, margin and futures wallets, Launchpool. Simple Earn:
- *   what is subscribed stays owned; what is redeemed beyond it is interest (EARN_REWARD). A margin loan and its
- *   repayment: only what was repaid beyond the loan counts, as a FEE.</li>
+ *   what is subscribed stays owned; what is redeemed beyond it is interest (EARN_REWARD).</li>
+ *   <li>A margin loan: the coins borrowed come in (DEPOSIT, at the price of the day) and go out when repaid
+ *   (WITHDRAWAL); what is repaid beyond the loan is its interest (FEE). So the coins spent with borrowed money never
+ *   make the units go below zero (which would break the average cost).</li>
  *   <li>Deposits and withdrawals (also of euro to a bank) are DEPOSIT and WITHDRAWAL: transfers, no gain.</li>
  *   <li>Rewards: staking (STAKING_REWARD); Earn interest, airdrops, vouchers (EARN_REWARD).</li>
  *   <li>Fees and taxes paid in a coin: FEE.</li>
@@ -84,15 +86,19 @@ public class BinanceCryptoImporter implements CryptoImporter {
         kind = CryptoMovement.Kind.EARN_REWARD;
       } else if (op.equals("Isolated Margin Loan")) {
         loans.merge(l.coin(), units, BigDecimal::add);
-        continue;
+        kind = CryptoMovement.Kind.DEPOSIT;
       } else if (op.equals("Isolated Margin Repayment")) {
         BigDecimal loan = loans.getOrDefault(l.coin(), BigDecimal.ZERO);
         BigDecimal principal = units.min(loan);
         loans.put(l.coin(), loan.subtract(principal));
-        units = units.subtract(principal);
-        if (units.signum() == 0) {
+        BigDecimal interest = units.subtract(principal);
+        if (principal.signum() > 0) {
+          add(l, "Isolated Margin Repayment (loan)", CryptoMovement.Kind.WITHDRAWAL, principal, byTime, content);
+        }
+        if (interest.signum() == 0) {
           continue;
         }
+        units = interest;
         kind = CryptoMovement.Kind.FEE;
       } else if (op.equals("Deposit")) {
         kind = CryptoMovement.Kind.DEPOSIT;
@@ -109,20 +115,7 @@ public class BinanceCryptoImporter implements CryptoImporter {
       } else {
         kind = l.change().signum() > 0 ? CryptoMovement.Kind.BUY : CryptoMovement.Kind.SELL;
       }
-      CryptoMovement m = new CryptoMovement();
-      m.setSource(SOURCE);
-      m.setKind(kind);
-      m.setDay(l.time().toLocalDate());
-      m.setAsset(l.coin());
-      m.setUnits(units);
-      m.setFee(BigDecimal.ZERO);
-      if (EURO.equals(l.coin())) {
-        m.setValue(units.setScale(2, RoundingMode.HALF_UP));
-        m.setUnitPrice(BigDecimal.ONE);
-      }
-      byTime.computeIfAbsent(l.time(), k -> new ArrayList<>()).add(m);
-      content.put(m, String.join("|", l.time().toString(), l.account(), op, kind.name(), l.coin(),
-          units.stripTrailingZeros().toPlainString()));
+      add(l, op, kind, units, byTime, content);
     }
     byTime.values().forEach(BinanceCryptoImporter::valueFromEuro);
     // stable keys: the content of the row and how many equal rows came before it
@@ -134,6 +127,24 @@ public class BinanceCryptoImporter implements CryptoImporter {
       out.add(m);
     });
     return out;
+  }
+
+  private static void add(Line l, String op, CryptoMovement.Kind kind, BigDecimal units,
+                          Map<LocalDateTime, List<CryptoMovement>> byTime, Map<CryptoMovement, String> content) {
+    CryptoMovement m = new CryptoMovement();
+    m.setSource(SOURCE);
+    m.setKind(kind);
+    m.setDay(l.time().toLocalDate());
+    m.setAsset(l.coin());
+    m.setUnits(units);
+    m.setFee(BigDecimal.ZERO);
+    if (EURO.equals(l.coin())) {
+      m.setValue(units.setScale(2, RoundingMode.HALF_UP));
+      m.setUnitPrice(BigDecimal.ONE);
+    }
+    byTime.computeIfAbsent(l.time(), k -> new ArrayList<>()).add(m);
+    content.put(m, String.join("|", l.time().toString(), l.account(), op, kind.name(), l.coin(),
+        units.stripTrailingZeros().toPlainString()));
   }
 
   /**

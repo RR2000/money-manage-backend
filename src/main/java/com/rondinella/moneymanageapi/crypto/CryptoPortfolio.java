@@ -40,6 +40,10 @@ public final class CryptoPortfolio {
   public record Totals(BigDecimal value, BigDecimal cost, BigDecimal unrealised, BigDecimal realised, BigDecimal income) {
   }
 
+  /** one lot sold (not euro itself): its realised gain in euro (negative: a loss) */
+  public record Sale(String source, String asset, LocalDate day, BigDecimal gain) {
+  }
+
   private static final BigDecimal DUST = new BigDecimal("0.00000001");
   static final int TRANSFER_DAYS = 5;
   static final BigDecimal TRANSFER_SHARE = new BigDecimal("0.02");
@@ -100,8 +104,9 @@ public final class CryptoPortfolio {
     }
   }
 
-  /** what the movements up to a day make: units and cost by source and asset, realised gain, income */
-  record State(Map<String, BigDecimal> units, Map<String, BigDecimal> cost, BigDecimal realised, BigDecimal income) {
+  /** what the movements up to a day make: units and cost by source and asset, realised gain, income, the sales */
+  record State(Map<String, BigDecimal> units, Map<String, BigDecimal> cost, BigDecimal realised, BigDecimal income,
+               List<Sale> sales) {
   }
 
   static State walk(List<CryptoMovement> movements, Pricer pricer, LocalDate day) {
@@ -111,6 +116,7 @@ public final class CryptoPortfolio {
     BigDecimal income = BigDecimal.ZERO;
     Map<CryptoMovement, CryptoMovement> transfers = transfers(movements);
     Map<CryptoMovement, BigDecimal> withdrawnCost = new java.util.IdentityHashMap<>();
+    List<Sale> sales = new ArrayList<>();
     for (CryptoMovement m : sorted(movements, transfers)) {
       if (m.getDay().isAfter(day)) {
         break;
@@ -139,13 +145,17 @@ public final class CryptoPortfolio {
       cost.put(k, c.subtract(out).max(BigDecimal.ZERO));
       if (kind == CryptoMovement.Kind.SELL) {
         realised = realised.add(pricer.value(m)).subtract(out);
+        if (!EURO.equals(m.getAsset())) {
+          sales.add(new Sale(m.getSource(), m.getAsset(), m.getDay(),
+              pricer.value(m).subtract(out).setScale(2, RoundingMode.HALF_UP)));
+        }
       } else if (kind == CryptoMovement.Kind.FEE) {
         realised = realised.subtract(out);
       } else {
         withdrawnCost.put(m, out);
       }
     }
-    return new State(units, cost, realised, income);
+    return new State(units, cost, realised, income, sales);
   }
 
   /**
@@ -208,6 +218,12 @@ public final class CryptoPortfolio {
     State s = walk(movements, new Pricer(movements, prices), day);
     return new Totals(value, cost, value.subtract(cost), s.realised().setScale(2, RoundingMode.HALF_UP),
         s.income().setScale(2, RoundingMode.HALF_UP));
+  }
+
+  /** every lot sold up to {@code day} (not euro itself), oldest first */
+  public static List<Sale> sales(List<CryptoMovement> movements, Map<String, NavigableMap<LocalDate, BigDecimal>> prices,
+                                 LocalDate day) {
+    return walk(movements, new Pricer(movements, prices), day).sales();
   }
 
   /** the value of every holding on {@code day} together (0 when there is none) */
