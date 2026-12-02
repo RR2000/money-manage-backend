@@ -24,6 +24,8 @@ public class RealEstateOmiQuote {
   BigDecimal minPerM2;
   BigDecimal maxPerM2;
   String zone;
+  /** MANUAL (typed in by the user) or OMI_AUTO (read from the site, see OmiFetch) */
+  String source = "MANUAL";
 
   /** the first day of the semester */
   public LocalDate start() {

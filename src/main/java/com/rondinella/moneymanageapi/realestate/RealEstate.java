@@ -9,6 +9,7 @@ import lombok.NoArgsConstructor;
 import lombok.Setter;
 
 import java.math.BigDecimal;
+import java.time.Instant;
 import java.time.LocalDate;
 
 /**
@@ -45,4 +46,13 @@ public class RealEstate {
   BigDecimal ownershipPercent;
   String floor;
   Integer yearBuilt;
+  /** where the property is for the OMI quotes and which row is its own; omiAuto: read them from the site */
+  String omiProvince;
+  String omiZone;
+  String omiBand;
+  String omiType;
+  String omiCondition;
+  boolean omiAuto;
+  Instant omiCheckedAt;
+  String omiStatus;
 }

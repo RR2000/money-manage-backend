@@ -17,9 +17,13 @@ import java.util.List;
 public class RealEstateController {
 
   private final RealEstateService realEstateService;
+  private final OmiFetch omiFetch;
+  private final OmiSite omiSite;
 
-  public RealEstateController(RealEstateService realEstateService) {
+  public RealEstateController(RealEstateService realEstateService, OmiFetch omiFetch, OmiSite omiSite) {
     this.realEstateService = realEstateService;
+    this.omiFetch = omiFetch;
+    this.omiSite = omiSite;
   }
 
   @GetMapping
@@ -130,6 +134,46 @@ public class RealEstateController {
   public ResponseEntity<Void> deleteValuation(@PathVariable Long id, @PathVariable Long valuationId) {
     realEstateService.deleteValuation(id, valuationId);
     return ResponseEntity.noContent().build();
+  }
+
+  /** where the property is for the OMI quotes, which row is its own, and whether money reads them from the site */
+  @PutMapping("/{id}/omi-settings")
+  public ResponseEntity<RealEstateService.OmiSettings> putOmiSettings(@PathVariable Long id,
+                                                                     @RequestBody RealEstateService.OmiSettings request) {
+    return ResponseEntity.ok(realEstateService.putOmiSettings(id, request));
+  }
+
+  /** reads now the semesters missing from the Agenzia delle Entrate site (two requests a semester, a pause between) */
+  @PostMapping("/{id}/omi/fetch")
+  public ResponseEntity<OmiFetch.Result> fetchOmi(@PathVariable Long id) {
+    realEstateService.findById(id);
+    return ResponseEntity.ok(omiFetch.fetch(id));
+  }
+
+  /** the zones of a municipality in the newest semester on the site, to pick one (2 requests to the site) */
+  @GetMapping("/omi/zones")
+  public ResponseEntity<List<OmiSite.Zone>> omiZones(@RequestParam String province, @RequestParam String municipality) {
+    if (!province.matches("[A-Za-z]{2}") || !municipality.matches("[A-Za-z][0-9]{3}")) {
+      throw com.rondinella.moneymanageapi.assets.Checks.bad("OMI_PLACE");
+    }
+    if (!omiFetch.enabled()) {
+      throw new com.rondinella.moneymanageapi.common.ApiError(HttpStatus.SERVICE_UNAVAILABLE, "OMI_OFF",
+          "Reading the OMI quotes is off");
+    }
+    try {
+      String p = province.toUpperCase(java.util.Locale.ROOT);
+      String m = municipality.toUpperCase(java.util.Locale.ROOT);
+      return ResponseEntity.ok(omiSite.zones(p, m, omiSite.semesters(p).getFirst()));
+    } catch (OmiSite.SiteException e) {
+      throw new com.rondinella.moneymanageapi.common.ApiError(HttpStatus.BAD_GATEWAY, "OMI_" + e.code(),
+          "The OMI site did not answer as expected");
+    }
+  }
+
+  /** the OMI rows a property can follow: types and conditions */
+  @GetMapping("/omi/options")
+  public ResponseEntity<java.util.Map<String, List<String>>> omiOptions() {
+    return ResponseEntity.ok(java.util.Map.of("types", OmiFetch.TYPES, "conditions", OmiFetch.CONDITIONS));
   }
 
   /** the user's own factors of the property (the whole list) */

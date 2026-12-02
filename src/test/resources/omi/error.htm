@@ -1,0 +1,458 @@
+<link href="https://feedback.sogei.it/fdkUtente/css/feedback_style.css" rel="stylesheet" /><!DOCTYPE html><html lang="it">
+<head>
+<meta http-equiv="content-type" content="text/html; charset=iso-8859-1">
+<meta charset="utf-8" />
+<meta http-equiv="X-UA-Compatible" content="IE=Edge" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+
+<!--Favicon-->
+<link href="/piec/resources/img/favicon.ico" rel="SHORTCUT ICON" type="image/x-icon" >
+<link rel="icon" type="image/png" href="/piec/resources/img/favicon/favicon.ico">
+<link rel="shortcut icon" type="image/png" href="/piec/resources/img/favicon/favicon.ico">
+<link rel="icon" type="image/png" href="/piec/resources/img/favicon/favicon-32x32.png" sizes="32x32">
+<link rel="icon" type="image/png" href="/piec/resources/img/favicon/android-icon-192x192.png" sizes="192x192">
+<link rel="icon" type="image/png" href="/piec/resources/img/favicon/favicon-16x16.png" sizes="16x16">
+<link rel="apple-touch-icon" sizes="57x57" href="/piec/resources/img/favicon/apple-icon-57x57.png">
+<link rel="apple-touch-icon" sizes="60x60" href="/piec/resources/img/favicon/apple-icon-60x60.png">
+<link rel="apple-touch-icon" sizes="72x72" href="/piec/resources/img/favicon/apple-icon-72x72.png">
+<link rel="apple-touch-icon" sizes="76x76" href="/piec/resources/img/favicon/apple-icon-76x76.png">
+<link rel="apple-touch-icon" sizes="114x114" href="/piec/resources/img/favicon/apple-icon-114x114.png">
+<link rel="apple-touch-icon" sizes="120x120" href="/piec/resources/img/favicon/apple-icon-120x120.png">
+<link rel="apple-touch-icon" sizes="144x144" href="/piec/resources/img/favicon/apple-icon-144x144.png">
+<link rel="apple-touch-icon" sizes="152x152" href="/piec/resources/img/favicon/apple-icon-152x152.png">
+<link rel="apple-touch-icon" sizes="180x180" href="/piec/resources/img/favicon/apple-icon-180x180.png">
+<link rel="manifest" href="/piec/resources/img/favicon/manifest.json">
+<link rel="mask-icon" href="/piec/resources/img/favicon/safari-pinned-tab.svg" style="color: #5bbad5;">
+<meta name="apple-mobile-web-app-title" content="Agenzia delle Entrate">
+<meta name="application-name" content="Agenzia delle Entrate">
+<meta name="msapplication-TileColor" content="#da532c">
+<meta name="msapplication-TileImage" content="/piec/resources/img/favicon/ms-icon-144x144.png">
+<!--End Favicon-->
+
+<link href="/piec/resources/img/AE_logo_152.png" rel="icon" type="image/png">
+<link href="/piec/resources/img/AE_logo_304.png" rel="icon" type="image/png">
+<!-- CSS per importare Bootstrap -->
+<link rel="stylesheet" href="/piec/resources/css/bootstrap.min.css" />
+<!-- CSS per importare FontAwesome -->
+<link rel="stylesheet" href="/piec/resources/css/app/fa_all.css">
+<link rel="stylesheet" href="/piec/resources/css/app/fa_v4-shims.css">
+<!--<link rel="stylesheet" href="/piec/resources/css/font-awesome.min.css" />-->
+<!-- CSS per importare il font Titillium -->
+<link rel="stylesheet" href="/piec/resources/css/titillium.css" />
+<!-- CSS comune per tutte le applicazioni -->
+<link rel="stylesheet" href="/piec/resources/css/app/common.css" />
+<!-- CSS comune per l'header e il footer -->
+<link rel="stylesheet" href="/piec/resources/css/app/header-footer.css" />
+<!-- CSS comune per i menu -->
+<link rel="stylesheet" href="/piec/resources/css/app/menu.css" />
+<!-- CSS specifico per l'Agenzia -->
+<link rel="stylesheet" href="/piec/resources/css/app/agenzia-entrate.css" />
+<!-- CSS specifico per il Portale AE -->
+<link rel="stylesheet" href="/piec/resources/css/app/portale-ae.css" />
+<!-- CSS specifico stile agenzia entrate -->
+<link rel="stylesheet" href="/piec/resources/css/app/ae_style.css" />
+<link rel="stylesheet" href="/piec/resources/css/app/app.css" />
+<link rel="stylesheet" href="/piec/resources/css/app/application.css" />
+<script type="text/javascript" src="/piec/resources/js/jquery.min.js"></script>
+<!-- JS per importare Bootstrap -->
+<script type="text/javascript" src="/piec/resources/js/bootstrap.min.js"></script>
+<link rel="stylesheet" media="print" href="/piec/resources/css/app/print.css" />
+		<script>
+			window.onload = (event) => {
+				const form = document.querySelector('#openk9-form-trigger');
+				const formMobile = document.querySelector('#openk9-form-trigger-mobile');
+				
+				const goToOpenk9Page = (event) => {
+					event.preventDefault();
+
+					const input = document.querySelector('#openk9-input-trigger');
+					const inputMobile = document.querySelector('#openk9-input-trigger-mobile');
+					const inputValue = input?.value ? input?.value : inputMobile?.value ? inputMobile?.value : "";
+
+					var openk9Server = 'https://www.agenziaentrate.gov.it';
+					var openk9URL = '/ricerca' || '/ricerca';
+					if (inputValue) {
+						openk9URL += '?keywords=' + inputValue;
+					}
+					window.location.href = openk9Server + '/portale' + openk9URL;
+				};
+				form?.addEventListener('submit', goToOpenk9Page);
+				formMobile?.addEventListener('submit', goToOpenk9Page);
+			};
+		</script>
+<!--<link type="text/css" href="/pie/css/servizi_territorio.css" rel="stylesheet">-->
+<link type="text/css" href="templ/mlf.css" rel="stylesheet">
+<link type="text/css" href="templ/captcha.css" rel="stylesheet">
+<title>Agenzia Entrate - Banca dati delle quotazioni immobiliari - Risultato</title>
+</head>
+<body>
+        <header aria-label="Funzioni di servizio">
+		<a class="sr-only" href="#main">Salta al contenuto</a>            <div id="agenzia-header">
+                <div class="container-fluid">
+				<div class="row banner-container">
+					<div class="hidden-xs col-sm-8 col-lg-8">
+                            <p><a href="http://www.mef.gov.it/" target="_blank">Ministero dell'Economia e delle Finanze</a></p>
+                        </div>
+                        <div class="text-right">
+							<ul class="hidden-xs hidden-sm list-inline social">
+								<li><a href="https://www.facebook.com/agenziadelleentrate/" class="btn btn-primary" title="Facebook"><i class="fa fa-facebook fa-lg"></i><p class="sr-only">Facebook</p></a></li>
+								<li><a href="https://twitter.com/Agenzia_Entrate" class="btn btn-primary" title="Twitter">								
+								<svg aria-hidden="true" style="color:white" xmlns="http://www.w3.org/2000/svg" height="1.25em" viewBox="0 0 512 512">
+									<path fill="#fff" d="M389.2 48h70.6L305.6 224.2 487 464H345L233.7 318.6 106.5 464H35.8L200.7 275.5 26.8 48H172.4L272.9 180.9 389.2 48zM364.4 421.8h39.1L151.1 88h-42L364.4 421.8z"></path>
+									</svg>
+								<span class="sr-only">Twitter</span>
+								</a></li>								
+								<li><a href="https://www.linkedin.com/company/agenzia-delle-entrate/" class="btn btn-primary" title="Linkedin"><i class="fa fa-linkedin fa-lg"></i><p class="sr-only">Linkedin</p></a></li>
+								<li><a href="https://www.instagram.com/agenziadelleentrate_gov/" class="btn btn-primary" title="Instagram"><i class="fa fa-instagram fa-lg"></i><p class="sr-only">Instagram</p></a></li>
+								<li><a href="https://www.whatsapp.com/channel/0029Va702nz2975BBN0CUR3L" class="btn btn-primary"  title="Whatsapp">
+								<svg aria-hidden="true" style="color:white" xmlns="http://www.w3.org/2000/svg" height="1.25em" viewBox="0 0 448 512"><path  fill="#fff" d="M380.9 97.1C339 55.1 283.2 32 223.9 32c-122.4 0-222 99.6-222 222 0 39.1 10.2 77.3 29.6 111L0 480l117.7-30.9c32.4 17.7 68.9 27 106.1 27h.1c122.3 0 224.1-99.6 224.1-222 0-59.3-25.2-115-67.1-157zm-157 341.6c-33.2 0-65.7-8.9-94-25.7l-6.7-4-69.8 18.3L72 359.2l-4.4-7c-18.5-29.4-28.2-63.3-28.2-98.2 0-101.7 82.8-184.5 184.6-184.5 49.3 0 95.6 19.2 130.4 54.1 34.8 34.9 56.2 81.2 56.1 130.5 0 101.8-84.9 184.6-186.6 184.6zm101.2-138.2c-5.5-2.8-32.8-16.2-37.9-18-5.1-1.9-8.8-2.8-12.5 2.8-3.7 5.6-14.3 18-17.6 21.8-3.2 3.7-6.5 4.2-12 1.4-32.6-16.3-54-29.1-75.5-66-5.7-9.8 5.7-9.1 16.3-30.3 1.8-3.7.9-6.9-.5-9.7-1.4-2.8-12.5-30.1-17.1-41.2-4.5-10.8-9.1-9.3-12.5-9.5-3.2-.2-6.9-.2-10.6-.2-3.7 0-9.7 1.4-14.8 6.9-5.1 5.6-19.4 19-19.4 46.3 0 27.3 19.9 53.7 22.6 57.4 2.8 3.7 39.1 59.7 94.8 83.8 35.2 15.2 49 16.5 66.6 13.9 10.7-1.6 32.8-13.4 37.4-26.4 4.6-13 4.6-24.1 3.2-26.4-1.3-2.5-5-3.9-10.5-6.6z"/></svg>
+								<p class="sr-only">Whatsapp</p></a></li>
+								<li><a href="https://www.youtube.com/user/Entrateinvideo" class="btn btn-primary" title="YouTube"><i class="fa fa-youtube-play fa-lg"></i><p class="sr-only">You tube</p></a></li>
+								<li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/agenzia-comunica/novita/news-rss" title="RSS" class="btn btn-primary"><i class="fa fa-rss fa-lg"></i><span class="sr-only">RSS</span></a></li>							
+							</ul>
+                            <span class="sr-only">Lingue disponibili:</span>
+                            <ul class="list-inline language">
+                                <li class="active"><a href="https://www.agenziaentrate.gov.it/portale/" class="btn"><span lang="it-IT">ITA</span></a></li>
+                                <li><a href="https://www.agenziaentrate.gov.it/portale/web/english" class="btn"><span lang="en-US">ENG</span></a></li>
+								<li><a href="https://www.agenziaentrate.gov.it/portale/web/deutsch" class="btn"><span lang="de-DE">DEU</span></a></li>
+                            </ul>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            <nav aria-label="Menu di servizio">
+                <h1 class="sr-only">Menu di servizio</h1>
+                <div id="menu-service">
+                    <div class="container-fluid">
+                        <ul class="list-inline">
+                            <li><a href="https://www.agenziaentrate.gov.it/portale/prenota-un-appuntamento">Prenota appuntamento</a></li>
+                            <li class="hidden-xs"><a href="https://www.agenziaentrate.gov.it/portale/web/guest/contatta/assistenza-fiscale/con-una-chiamata">Chiamaci 800.90.96.96</a></li>
+                            <li><a href="https://www.agenziaentrate.gov.it/portale/come-accedere-servizi-online-agenzia"><i class="fa fa-key">&nbsp;</i>Accesso ai servizi</a></li>
+                            <li class="hidden-xs"><a href="https://www.agenziaentrate.gov.it/portale/contatta">Contatti e assistenza</a></li>
+                            <li class="hidden-xs"><a href="https://www.agenziaentrate.gov.it/portale/trova-ufficio">Trova l'ufficio</a></li>
+                        </ul>
+                    </div>
+                </div>
+            </nav>
+		<div id="page-header">
+			<div class="container-fluid">
+				<div class="adm-header">
+					<div class="main-logo mr-auto">
+						<a href="https://www.agenziaentrate.gov.it/portale">
+							<img alt="Logo Agenzia delle Entrate" src="/piec/resources/img/AgenziaLogo.png" class="logo">
+							<h1 class="sr-only">Portale Agenzia Entrate</h1>
+						</a>
+					</div>
+					<div class="hidden-md hidden-lg hidden-sm">
+						<button type="button" class="navbar-toggle collapsed" data-toggle="collapse" data-target="#menu-top" aria-expanded="false">
+							<span class="sr-only">Apri menu principale</span>
+							<i class="fa fa-bars fa-2x"></i>
+						</button>   
+					</div>
+					<div class="search-form hidden-xs">
+						<div id="header-siti">
+								<form action="https://www.agenziaentrate.gov.it/portale/ricerca" id="openk9-form-trigger" class="form-inline">
+									<div class="form-group form-group-lg" role="search">
+										<label for="openk9-input-trigger" class="sr-only">Cerca nel sito:</label>
+										<div class="input-group">
+											<input class="form-control" placeholder="Cerca..." title="Ricerca" type="text" id="openk9-input-trigger">
+											<span class="input-group-btn">
+												<button class="btn btn-primary btn-lg">
+													<i class="fa fa-search fa-lg"></i><span class="sr-only">Cerca</span>
+												</button>
+											</span>
+										</div>
+									</div>
+								</form>
+						</div>
+					</div>
+					<div class="hidden-xs hidden-sm secondary-logo ml-auto">
+						<a href="https://www.agenziaentrateriscossione.gov.it/it/#">
+							<img alt="Logo Agenzia delle Entrate Riscossione" src="https://www.agenziaentrate.gov.it/portale/documents/20143/6212540/AeR.png/cfdea906-b01c-07b3-5dc7-8b224b0c56af?t=1718185754577" class="logo">
+							<h1 class="sr-only">Portale Agenzia Entrate-Riscossione</h1>
+						</a>
+					</div>
+				</div>
+			</div>
+		</div>
+        </header>
+        <nav aria-label="Menu principale">
+            <h1 class="sr-only">Menu principale</h1>
+            <div class="navbar">
+                <div class="container-fluid">
+                    <div class="collapse navbar-collapse" id="menu-top">
+                        <ul class="nav navbar-nav">
+                    <!-- Elemento per visualizzare il campo di ricerca nella versione smartphone aria-hidden="true" -->
+                    <li class="visible-xs col-sm-12 search" >
+							<form action="https://www.agenziaentrate.gov.it/portale/ricerca" id="openk9-form-trigger-mobile" class="form-inline">
+								<div class="form-group form-group-lg" role="search">
+									<label for="openk9-form-trigger-mobile" class="sr-only">Cerca nel sito:</label>
+									<div class="input-group">
+										<input class="form-control" placeholder="Cerca..." title="Ricerca" type="text" id="openk9-input-trigger">
+										<span class="input-group-btn">
+											<button class="btn btn-primary btn-lg">
+												<i class="fa fa-search fa-lg"></i><span class="sr-only">Cerca</span>
+											</button>
+										</span>
+									</div>
+								</div>
+							</form>
+                    </li>
+								
+								<li class="dropdown" data-active="Cittadini">
+									<a data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false" href="#">Cittadini <i class="fa fa-caret-down"></i></a>
+									<ul class="dropdown-menu">
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/cittadini/agevolazioni">Agevolazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/cittadini/dichiarazioni">Dichiarazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/cittadini/pagamenti-e-rimborsi">Pagamenti e rimborsi</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/cittadini/fabbricati-e-terreni">Fabbricati e terreni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/cittadini/accertamenti-e-regolarizzazioni">Accertamenti e regolarizzazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/cittadini/istanze-e-comunicazioni">Istanze e comunicazioni</a></li>
+										  
+									</ul>
+									
+								</li>
+						   	
+								<li class="dropdown" data-active="Imprese">
+									<a data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false" href="#">Imprese <i class="fa fa-caret-down"></i></a>
+									<ul class="dropdown-menu">
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/imprese/agevolazioni">Agevolazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/imprese/dichiarazioni">Dichiarazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/imprese/pagamenti">Pagamenti</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/imprese/rimborsi">Rimborsi</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/imprese/fabbricati-e-terreni">Fabbricati e terreni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/imprese/accertamenti-e-regolarizzazioni">Accertamenti e regolarizzazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/imprese/istanze">Istanze</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/imprese/comunicazioni">Comunicazioni</a></li>
+										  
+									</ul>
+									
+								</li>
+						   	
+								<li class="dropdown" data-active="Professionisti">
+									<a data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false" href="#">Professionisti <i class="fa fa-caret-down"></i></a>
+									<ul class="dropdown-menu">
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/professionisti/agevolazionipro">Agevolazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/professionisti/dichiarazioni">Dichiarazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/professionisti/pagamenti">Pagamenti</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/professionisti/rimborsi">Rimborsi</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/professionisti/fabbricati-e-terreni">Fabbricati e terreni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/professionisti/accertamenti-e-regolarizzazioni">Accertamenti e regolarizzazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/professionisti/istanze">Istanze</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/professionisti/comunicazioni">Comunicazioni</a></li>
+										  
+									</ul>
+									
+								</li>
+						   	
+								<li class="dropdown" data-active="Intermediari">
+									<a data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false" href="#">Intermediari <i class="fa fa-caret-down"></i></a>
+									<ul class="dropdown-menu">
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/intermediari/agevolazioni">Agevolazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/intermediari/dichiarazioni">Dichiarazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/intermediari/pagamenti">Pagamenti</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/intermediari/rimborsi">Rimborsi</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/intermediari/fabbricati-e-terreni">Fabbricati e terreni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/intermediari/accertamenti-e-regolarizzazioni">Accertamenti e regolarizzazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/intermediari/istanze">Istanze</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/intermediari/comunicazioni">Comunicazioni</a></li>
+										  
+									</ul>
+									
+								</li>
+						   	
+								<li class="dropdown" data-active="Enti e PA">
+									<a data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false" href="#">Enti e PA <i class="fa fa-caret-down"></i></a>
+									<ul class="dropdown-menu">
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/enti-e-pa/agevolazioni">Agevolazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/enti-e-pa/dichiarazioni">Dichiarazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/enti-e-pa/pagamenti">Pagamenti</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/enti-e-pa/rimborsi">Rimborsi</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/enti-e-pa/fabbricati-e-terreni">Fabbricati e terreni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/enti-e-pa/accertamenti-e-regolarizzazioni">Accertamenti e regolarizzazioni</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/enti-e-pa/istanze">Istanze</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/enti-e-pa/comunicazioni">Comunicazioni</a></li>
+										  
+									</ul>
+									
+								</li>
+						   	
+								<li class="dropdown" data-active="L'Agenzia">
+									<a data-toggle="dropdown" role="button" aria-haspopup="true" aria-expanded="false" href="#">L'Agenzia <i class="fa fa-caret-down"></i></a>
+									<ul class="dropdown-menu">
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/chi-siamo">Chi siamo</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/uffici-e-pec">Uffici e Pec</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/azioni-collettive">Azioni collettive</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/carta-dei-servizi-e-sistema-di-ascolto">Carta dei servizi e sistema di ascolto</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/amministrazione-trasparente">Amministrazione trasparente</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/prevenzione-della-corruzione">Prevenzione della corruzione e trasparenza</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/agenzia-comunica">L'agenzia comunica</a></li>
+																				  <li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/informativa-trattamento-dati-personali">Informativa sul trattamento dei dati personali</a></li>
+										  
+									</ul>
+									
+								</li>
+						   							
+                        </ul>
+        
+                        <ul class="nav navbar-nav navbar-right">
+                            <li>
+							                                <a id="servizi-accedi" class="btn btn-primary" href="https://www.agenziaentrate.gov.it/portale/area-riservata"><i class="fa fa-lock"></i><p class="area-riservata">Area riservata</p></a>
+							                            </li>
+                        </ul>
+                    </div>
+                </div>
+            </div>
+        </nav>
+<main id="main_main">
+      <div id="main-content" class="container-fluid">
+        <div class="row">
+		<div class="col-md-12"  style="float: none;"> 
+			 
+<div class="breadcrumb">
+         <p>Ti trovi in:</p>
+<p><a href="https://www.agenziaentrate.gov.it/portale/">Home</a></p>
+<p><a href="https://www.agenziaentrate.gov.it/portale/servizi">Servizi</a></p>
+<p> Risultato </p>
+ </div>
+
+<div class="col-md-12 col-sm-12" style="float: none;">
+<h1 class="underline"> Banca dati delle quotazioni immobiliari - Risultato </h1>
+</div>
+
+<div style="width: 90%;" id="errore">
+		<p><strong>Attenzione si sono verificati i seguenti errori:</strong></p>
+		<ul>
+		<li>Dati inseriti assenti o incompleti</li>
+		</ul> </div>
+		<p class="torna">
+		<a href="ricerca.php">Torna alla pagina di ricerca</a>
+		</p>
+		
+	</div>
+	<!-- col-md-12 end -->  	
+	</div>
+	<!-- row end -->  
+  </div>
+  <!-- container fluid end -->  
+</main>
+
+ <footer id="page-footer">
+	<h1 class="sr-only">Informazioni sul sito dell'Agenzia delle Entrate</h1>
+        <div class="container-fluid">
+            <div class="row">
+                <div class="col-sm-12">
+                   <img src="/piec/resources/img/AgenziaEntrate_bianco_152.png" alt="" class="logo" />
+                </div>
+            </div>
+            <div class="row">
+                <div class="col-sm-12 col-md-4">
+                    <h2>L'Agenzia</h2>
+                    <hr>
+					<ul class="footer-links">
+                        <li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/chi-siamo">Chi siamo</a></li>
+                        <li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/amministrazione-trasparente">Amministrazione trasparente</a></li>
+                        <li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/amministrazione-trasparente/bandi-di-concorso/atti-di-notifica">Atti di notifica</a></li>
+                        <li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/amministrazione-trasparente/altri-contenuti-accesso-civico">Accesso civico</a></li>
+						<li><a href="https://www.agenziaentrate.gov.it/portale/agenzia">Vedi tutti i contenuti</a></li>
+                    </ul>
+                </div>
+                <div class="col-sm-12 col-md-4">
+                    <h2>Servizi</h2>
+                    <hr>
+                    <ul class="footer-links">
+						<li><a href="https://www1.agenziaentrate.gov.it/servizi/VariazioniCatasto/">Correzione dati catastali</a></li>
+						<li><a href="https://telematici.agenziaentrate.gov.it/VerificaPIVA/">Controllo partita Iva</a></li>
+						<li><a href="https://www1.agenziaentrate.gov.it/servizi/vies/vies.htm">Archivio Vies</a></li>
+						<li><a href="https://telematici.agenziaentrate.gov.it/VerGlifo/IVerificaGlifo.jsp">Verifica glifo</a></li>
+						<li><a href="https://www.agenziaentrate.gov.it/portale/servizi">Vedi tutti i servizi</a></li>
+                    </ul>
+                </div>
+                <div class="col-sm-12 col-md-4">
+                    <h2>Strumenti</h2>
+                    <hr>
+                    <ul class="footer-links">
+                        <li><a href="https://www.agenziaentrate.gov.it/strumenti/software-di-compilazione">Software di compilazione</a></li>
+                        <li><a href="https://www.agenziaentrate.gov.it/portale/modelli">Modelli</a></li>
+                        <li><a href="https://www.agenziaentrate.gov.it/portale/specifiche-tecniche">Specifiche tecniche</a></li>
+						<li><a href="https://www.agenziaentrate.gov.it/portale/strumenti/codici-attivita-e-tributo">Codici tributo</a></li>
+						<li><a href="https://www.agenziaentrate.gov.it/portale/strumenti">Vedi tutti gli strumenti</a></li>
+                    </ul>
+                </div>
+            </div>
+            <div class="row">
+                <div class="col-sm-12 col-md-4">
+                    <h2>Sede Legale</h2>
+                    <hr>
+                    <div class="row">
+                        <div class="col-sm-12 col-md-12">
+                            <p class="text-dark">Agenzia delle Entrate - via Giorgione n. 106, 00147 Roma<br>Codice Fiscale e Partita Iva: 06363391001</p>
+                        </div>
+                    </div>
+                </div>
+                <div class="col-sm-12 col-md-4">
+                    <h2>Contatti e assistenza</h2>
+                    <hr>
+                    <ul class="footer-links">
+                        <li><a href="https://www.agenziaentrate.gov.it/portale/contatta">Prenota un appuntamento e recapiti uffici</a></li>
+                        <li><a href="https://www.agenziaentrate.gov.it/portale/web/guest/siti-web-regionali">Direzioni regionali</a></li>
+                    </ul>
+                </div>
+                <div class="col-sm-12 col-md-4">
+                    <h2>Seguici su</h2>
+                    <hr>
+                    <ul class="list-inline social">
+                        <li><a href="https://www.facebook.com/agenziadelleentrate/" class="btn btn-primary" title="Facebook"><i class="fa fa-facebook fa-lg"></i><span class="sr-only">Facebook</span></a></li>
+                        <li><a href="https://twitter.com/Agenzia_Entrate" class="btn btn-primary" title="Twitter">
+						<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" fill="currentColor" class="bi bi-twitter-x" viewBox="0 0 16 16">
+							<path d="M12.6.75h2.454l-5.36 6.142L16 15.25h-4.937l-3.867-5.07-4.425 5.07H.316l5.733-6.57L0 .75h5.063l3.495 4.633L12.601.75Zm-.86 13.028h1.36L4.323 2.145H2.865z"/>
+						</svg>						
+						<span class="sr-only">Twitter</span></a></li>
+						<li><a href="https://www.linkedin.com/company/agenzia-delle-entrate/" class="btn btn-primary" title="Linkedin"><i class="fa fa-linkedin fa-lg"></i><span class="sr-only">Linkedin</span></a></li>
+                        <li><a href="https://www.instagram.com/agenziadelleentrate_gov/" class="btn btn-primary" title="Instagram"><i class="fa fa-instagram fa-lg"></i><span class="sr-only">Instagram</span></a></li>
+						<li><a class="btn btn-primary" href="https://www.whatsapp.com/channel/0029Va702nz2975BBN0CUR3L" title="Whatsapp"><svg aria-hidden="true" height="1.25em" viewbox="0 0 448 512" xmlns="http://www.w3.org/2000/svg"><path d="M380.9 97.1C339 55.1 283.2 32 223.9 32c-122.4 0-222 99.6-222 222 0 39.1 10.2 77.3 29.6 111L0 480l117.7-30.9c32.4 17.7 68.9 27 106.1 27h.1c122.3 0 224.1-99.6 224.1-222 0-59.3-25.2-115-67.1-157zm-157 341.6c-33.2 0-65.7-8.9-94-25.7l-6.7-4-69.8 18.3L72 359.2l-4.4-7c-18.5-29.4-28.2-63.3-28.2-98.2 0-101.7 82.8-184.5 184.6-184.5 49.3 0 95.6 19.2 130.4 54.1 34.8 34.9 56.2 81.2 56.1 130.5 0 101.8-84.9 184.6-186.6 184.6zm101.2-138.2c-5.5-2.8-32.8-16.2-37.9-18-5.1-1.9-8.8-2.8-12.5 2.8-3.7 5.6-14.3 18-17.6 21.8-3.2 3.7-6.5 4.2-12 1.4-32.6-16.3-54-29.1-75.5-66-5.7-9.8 5.7-9.1 16.3-30.3 1.8-3.7.9-6.9-.5-9.7-1.4-2.8-12.5-30.1-17.1-41.2-4.5-10.8-9.1-9.3-12.5-9.5-3.2-.2-6.9-.2-10.6-.2-3.7 0-9.7 1.4-14.8 6.9-5.1 5.6-19.4 19-19.4 46.3 0 27.3 19.9 53.7 22.6 57.4 2.8 3.7 39.1 59.7 94.8 83.8 35.2 15.2 49 16.5 66.6 13.9 10.7-1.6 32.8-13.4 37.4-26.4 4.6-13 4.6-24.1 3.2-26.4-1.3-2.5-5-3.9-10.5-6.6z"></path></svg> </a>
+						<p class="sr-only"><a class="btn btn-primary" href="https://www.whatsapp.com/channel/0029Va702nz2975BBN0CUR3L" title="Whatsapp">Whatsapp</a></p>
+						</li>
+                        <li><a href="https://www.youtube.com/user/Entrateinvideo" class="btn btn-primary" title="YouTube"><i class="fa fa-youtube-play fa-lg"></i><span class="sr-only">YouTube</span></a></li>
+						<li><a href="https://www.agenziaentrate.gov.it/portale/agenzia/agenzia-comunica/novita/news-rss" class="btn btn-primary" title="RSS"><i class="fa fa-rss fa-lg"></i><span class="sr-only">RSS</span></a></li>
+                    </ul>
+                </div>
+            </div>
+            <div class="row">
+                <div class="col-sm-12 col-md-8">
+                    <hr>
+                    <h2 class="sr-only">Altre informazioni</h2>
+                    <ul class="list-inline footer-links">
+                        <li><a href="https://www.agenziaentrate.gov.it/portale/link-utili">Link utili</a></li>
+                        <li><a href="https://www.agenziaentrate.gov.it/portale/archivio">Archivio</a></li>
+                        <li><a href="https://www.agenziaentrate.gov.it/portale/privacy">Privacy e note legali</a></li>
+                        <li><a href="https://www.agenziaentrate.gov.it/portale/web/guest/dichiarazione-accessibilita">Dichiarazione di accessibilit&agrave;</a></li>
+                    </ul>
+                </div>
+            </div>
+        </div>
+	<!-- Matomo -->
+	<script type="text/javascript">
+	  var _paq = window._paq || [];
+	  /* tracker methods like "setCustomDimension" should be called before "trackPageView" */
+	  _paq.push(["setCookieDomain", "*.www.agenziaentrate.gov.it"]);
+	  _paq.push(['trackPageView']);
+	  _paq.push(['enableLinkTracking']);
+	  (function() {
+		var u="https://aews-analytics.sogei.it/piwik/";
+		_paq.push(['setTrackerUrl', u+'matomo.php']);
+		_paq.push(['setSiteId', '3']);
+		var d=document, g=d.createElement('script'), s=d.getElementsByTagName('script')[0];
+		g.type='text/javascript'; g.async=true; g.defer=true; g.src=u+'matomo.js'; s.parentNode.insertBefore(g,s);
+	  })();
+	</script>
+	<noscript><p><img src="https://aews-analytics.sogei.it/piwik/matomo.php?idsite=3&amp;rec=1" style="border:0;" alt="" /></p></noscript>
+	<!-- End Matomo Code -->
+      <!-- JS per importare jQuery -->
+    </footer>
+
+     
+
+</body>
+
+</html>

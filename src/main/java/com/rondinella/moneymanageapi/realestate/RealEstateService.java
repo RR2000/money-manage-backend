@@ -87,7 +87,12 @@ public class RealEstateService {
                            List<CostView> costs, BigDecimal gain, BigDecimal spent, int otherCosts) {
   }
 
-  public record QuoteView(int year, int half, LocalDate start, BigDecimal minPerM2, BigDecimal maxPerM2, String zone) {
+  public record QuoteView(int year, int half, LocalDate start, BigDecimal minPerM2, BigDecimal maxPerM2, String zone,
+                          String source) {
+  }
+
+  /** where the property is for OMI and which row of the quotes is its own; {@code auto}: read them from the site */
+  public record OmiSettings(String province, String zone, String band, String type, String condition, Boolean auto) {
   }
 
   public record FactorView(String coefficient, String option, BigDecimal factor) {
@@ -251,7 +256,8 @@ public class RealEstateService {
     }
     List<QuoteView> quoteViews = quotes.findByRealEstateId(id).stream()
         .sorted(Comparator.comparing(RealEstateOmiQuote::start))
-        .map(q -> new QuoteView(q.getYear(), q.getHalf(), q.start(), q.getMinPerM2(), q.getMaxPerM2(), q.getZone()))
+        .map(q -> new QuoteView(q.getYear(), q.getHalf(), q.start(), q.getMinPerM2(), q.getMaxPerM2(), q.getZone(),
+            q.getSource()))
         .toList();
     List<RealEstateValuation> vals = valuations.findByRealEstateId(id).stream()
         .sorted(Comparator.comparing(RealEstateValuation::getValuedOn)).toList();
@@ -430,10 +436,12 @@ public class RealEstateService {
     quote.setMinPerM2(request.minPerM2());
     quote.setMaxPerM2(request.maxPerM2());
     quote.setZone(RealEstateChecks.text(request.zone(), 20));
+    // typed in by the user: from now on the reading from the site leaves it alone
+    quote.setSource(OmiFetch.MANUAL);
     RealEstateOmiQuote saved = quotes.save(quote);
     refresh(estate);
     return new QuoteView(saved.getYear(), saved.getHalf(), saved.start(), saved.getMinPerM2(), saved.getMaxPerM2(),
-        saved.getZone());
+        saved.getZone(), saved.getSource());
   }
 
   @Transactional
@@ -442,6 +450,48 @@ public class RealEstateService {
     quotes.delete(quotes.findByRealEstateIdAndYearAndHalf(id, year, half).orElseThrow(NoSuchElementException::new));
     quotes.flush();
     refresh(estate);
+  }
+
+  /**
+   * The OMI place and row of a property. The switch needs province, municipality code, zone and type (OMI_NOT_SET);
+   * codes: OMI_PROVINCE (two letters), OMI_ZONE (letters and digits, at most 10), OMI_TYPE, OMI_CONDITION,
+   * TEXT_TOO_LONG (band, 200).
+   */
+  @Transactional
+  public OmiSettings putOmiSettings(Long id, OmiSettings request) {
+    RealEstate estate = findById(id);
+    if (request == null) {
+      throw Checks.bad("OMI_NOT_SET");
+    }
+    String province = request.province() == null || request.province().isBlank() ? null
+        : request.province().strip().toUpperCase(Locale.ROOT);
+    if (province != null && !province.matches("[A-Z]{2}")) {
+      throw Checks.bad("OMI_PROVINCE");
+    }
+    String zone = request.zone() == null || request.zone().isBlank() ? null
+        : request.zone().strip().toUpperCase(Locale.ROOT);
+    if (zone != null && !zone.matches("[A-Z0-9]{1,10}")) {
+      throw Checks.bad("OMI_ZONE");
+    }
+    String type = OmiFetch.type(request.type());
+    boolean auto = Boolean.TRUE.equals(request.auto());
+    if (auto && (province == null || zone == null || type == null || estate.getMunicipalityCode() == null)) {
+      throw Checks.bad("OMI_NOT_SET");
+    }
+    estate.setOmiProvince(province);
+    estate.setOmiZone(zone);
+    estate.setOmiBand(RealEstateChecks.text(request.band(), 200));
+    estate.setOmiType(type);
+    estate.setOmiCondition(OmiFetch.condition(request.condition()));
+    estate.setOmiAuto(auto);
+    realEstateRepository.save(estate);
+    return new OmiSettings(province, zone, estate.getOmiBand(), type, estate.getOmiCondition(), estate.isOmiAuto());
+  }
+
+  /** after quotes were added from outside (the reading from the site) */
+  @Transactional
+  public void refreshValue(Long id) {
+    realEstateRepository.findById(id).ifPresent(this::refresh);
   }
 
   /** a valuation of the user on a day (the one already on that day is replaced) */
