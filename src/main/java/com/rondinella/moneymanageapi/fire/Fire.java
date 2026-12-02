@@ -45,7 +45,7 @@ import java.util.stream.Collectors;
  *   of what is withdrawn from the investments: gross = net / (1 - 0.26 x gain share), the gain share from the cost
  *   basis, growing with the projection.</li>
  *   <li>Investable = investments + cash; the home is out by default (no rent needed is already in the expenses), real
- *   estate, other assets and debts by choice.</li>
+ *   estate, other assets and debts by choice (the taxes owed on realised gains are debts, see Taxes).</li>
  *   <li>Saving: the monthly amount saved and invested (the PAC, 1000 by default), optionally growing every year; the
  *   actual saving of the last 12 months (cash change + net purchases) is shown.</li>
  *   <li>Returns: REAL, three scenarios (2 / 4 / 5.5% by default, long-run assumptions for an equity-heavy global
