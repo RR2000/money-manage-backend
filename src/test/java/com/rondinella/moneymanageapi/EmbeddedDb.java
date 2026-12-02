@@ -17,6 +17,9 @@ final class EmbeddedDb {
     if (postgres == null) {
       try {
         EmbeddedPostgres.Builder builder = EmbeddedPostgres.builder();
+        // every Spring test context kept in the cache holds its own connection pool (10): with many test classes the
+        // default 100 connections run out ("too many clients already") and a context fails to start
+        builder.setServerConfig("max_connections", "400");
         if (port > 0) builder.setPort(port);
         postgres = builder.start();
       } catch (IOException e) {
