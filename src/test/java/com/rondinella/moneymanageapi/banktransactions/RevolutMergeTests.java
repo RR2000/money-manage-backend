@@ -109,4 +109,21 @@ class RevolutMergeTests {
     assertEquals(11L, plan.matched().get(rows.get(1)));
     assertEquals(List.of(rows.get(2)), plan.fresh());
   }
+
+  @Test
+  void theInterestOfASavingsAccount() throws Exception {
+    String csv = String.join("\n",
+        "Instant Access Savings  (EUR),,,,,,,",
+        "Transaction statement (only interest received),,,,,,,",
+        "Date,Description,Gross rate,Gross interest,Taxes withheld,Other taxes,Fees,Net interest",
+        "7/9/25,\"Net Interest Paid to 'Savings Esempio' for Jul 9, 2025\",1.5%,€0.47,€0.12,€0.00,€0.00,€0.35",
+        "11/30/26,\"Net Interest Paid to 'Savings Esempio' for Nov 30, 2026\",2.25%,€0.84,€0.22,€0.00,€0.00,€0.62",
+        "Total,,,€1.31,€0.34,€0.00,€0.00,€0.97");
+    List<RevolutMerge.Row> rows = RevolutMerge.parse(csv);
+    assertEquals(2, rows.size());
+    assertEquals("Instant Access Savings (EUR)", rows.getFirst().product());
+    assertEquals(LocalDateTime.of(2025, 7, 9, 12, 0), rows.getFirst().completed());
+    assertEquals(0, new BigDecimal("0.35").compareTo(rows.getFirst().amount()), "the net interest");
+    assertEquals(LocalDateTime.of(2026, 11, 30, 12, 0), rows.get(1).completed());
+  }
 }

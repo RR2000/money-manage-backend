@@ -58,7 +58,8 @@ public final class RevolutMerge {
   /**
    * The rows of the file: the plain export (one table, columns Product, Started Date, Completed Date, State...), or
    * the consolidated statement with sections (a title such as "Personal Account (EUR)" or "Bills (EUR)", then
-   * "Date, Description, Category, Money in/out, Balance, ..., Fees"): there each section is a product named by its
+   * "Date, Description, Category, Money in/out, Balance, ..., Fees"; the interest of a savings account: "Date,
+   * Description, Gross rate, ..., Net interest", with days as 7/9/25): there each section is a product named by its
    * title, in the currency of the title, every row completed, at noon of its day.
    */
   public static List<Row> parse(String csv) throws IOException, CsvValidationException {
@@ -78,6 +79,8 @@ public final class RevolutMerge {
 
   private static final Pattern TITLE_CURRENCY = Pattern.compile("\\(([A-Z]{3})\\)\\s*$");
   private static final DateTimeFormatter STATEMENT_DAY = DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.ENGLISH);
+  /** the interest of the savings accounts: 7/9/25 */
+  private static final DateTimeFormatter INTEREST_DAY = DateTimeFormatter.ofPattern("M/d/yy", Locale.ENGLISH);
 
   private static List<Row> sections(List<String[]> lines) {
     List<Row> rows = new ArrayList<>();
@@ -109,7 +112,11 @@ public final class RevolutMerge {
       if (header == null || title == null || currency == null) {
         continue;
       }
+      // the interest of a savings account has no "Money in/out": its net interest is the movement
       String amount = column(r, header, "Money in/out", currency);
+      if (amount == null) {
+        amount = column(r, header, "Net interest", currency);
+      }
       String fee = column(r, header, "Fees", currency);
       if (amount == null) {
         continue;
@@ -126,11 +133,14 @@ public final class RevolutMerge {
   }
 
   private static LocalDate statementDay(String text) {
-    try {
-      return LocalDate.parse(text, STATEMENT_DAY);
-    } catch (DateTimeParseException e) {
-      return null;
+    for (DateTimeFormatter f : List.of(STATEMENT_DAY, INTEREST_DAY)) {
+      try {
+        return LocalDate.parse(text, f);
+      } catch (DateTimeParseException e) {
+        // the next format
+      }
     }
+    return null;
   }
 
   /** the value of a column; when the name is there twice (an amount in two currencies), the one in {@code currency} */

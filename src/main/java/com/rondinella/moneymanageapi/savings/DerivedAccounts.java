@@ -40,6 +40,8 @@ import java.util.Objects;
  *   <li>With a yearly rate, every complete month gets an INTEREST row, estimated: month-end balance times rate / 12.</li>
  *   <li>"Set the real balance" at a day: a CORRECTION row on that day brings the rebuilt balance to it; later months
  *   go on from the real one.</li>
+ *   <li>Rows of the account itself (not derived, e.g. the real interest merged from a statement) stay as they are and
+ *   count in the balance, the corrections and the estimated interest.</li>
  * </ul>
  * Every row of the derived account (source DERIVED) is written again from scratch at each rebuild: after a change of
  * the account and whenever the source account's balances are rebuilt (import, bank sync: {@link AccountBalancesChanged}).
@@ -183,6 +185,7 @@ public class DerivedAccounts {
   // --- rebuild ------------------------------------------------------------------------------------------------
 
   /** A row to write into the derived account. */
+  /** {@code kind} null: a row of the account itself, counted but not written again */
   record Row(LocalDateTime at, BigDecimal amount, BankTransaction.DerivedKind kind, String description, Long mirrorOf) {
   }
 
@@ -204,11 +207,21 @@ public class DerivedAccounts {
       rows.add(new Row(d.getOpeningDate().atStartOfDay(), d.getOpeningBalance(), BankTransaction.DerivedKind.OPENING,
           OPENING_TEXT, null));
     }
+    // the account's own rows (e.g. the real interest from a statement): kept as they are, counted in the balance
+    for (BankTransaction t : transactions.findTransactionByAccountOrderByDatetimeAscIdAsc(d.getName())) {
+      if (t.getSource() != BankTransaction.Source.DERIVED && t.getAmount() != null && t.getDatetime() != null) {
+        rows.add(new Row(t.getDatetime().toLocalDateTime(), t.getAmount(), null, t.getDescription(), null));
+      }
+    }
     List<Row> all = timeline(rows, balances.findByDerivedIdOrderByDayAsc(d.getId()), d.getAnnualRate(),
         LocalDate.now(AccountPages.ZONE));
     BigDecimal balance = BigDecimal.ZERO;
     List<BankTransaction> out = new ArrayList<>();
     for (Row r : all) {
+      balance = balance.add(r.amount());
+      if (r.kind() == null) {
+        continue;
+      }
       BankTransaction t = new BankTransaction();
       t.setAccount(d.getName());
       t.setDatetime(Timestamp.valueOf(r.at()));
@@ -221,7 +234,6 @@ public class DerivedAccounts {
       t.setMirrorOf(r.mirrorOf());
       t.setInternalTransfer(r.kind() == BankTransaction.DerivedKind.MIRROR);
       out.add(t);
-      balance = balance.add(r.amount());
     }
     transactions.saveAllAndFlush(out);
     transactionService.computeCumulativeAmount(d.getName(), balance);

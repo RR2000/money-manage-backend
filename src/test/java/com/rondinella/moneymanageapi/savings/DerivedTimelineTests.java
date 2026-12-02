@@ -65,4 +65,16 @@ class DerivedTimelineTests {
     assertEquals(false, DerivedAccounts.matches(List.of("eur savings"), "Coffee"));
     assertEquals(List.of("a b c", "d e f"), DerivedAccounts.patterns(" a b c \n\nd e f"));
   }
+
+  @Test
+  void theRowsOfTheAccountItselfCountToo() {
+    // the real interest of a statement (kind null): no estimate (no rate), and the real balance needs no correction
+    List<DerivedAccounts.Row> out = DerivedAccounts.timeline(List.of(
+            row("2026-01-01T00:00:00", "1000", DerivedKind.OPENING),
+            new DerivedAccounts.Row(LocalDateTime.parse("2026-01-02T12:00:00"), new BigDecimal("0.35"), null, "Net interest", null),
+            new DerivedAccounts.Row(LocalDateTime.parse("2026-01-03T12:00:00"), new BigDecimal("0.15"), null, "Net interest", null)),
+        List.of(real("2026-01-20", "1000.50")), BigDecimal.ZERO, LocalDate.parse("2026-02-10"));
+    assertEquals(3, out.size());
+    assertEquals(null, out.get(1).kind());
+  }
 }
