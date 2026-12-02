@@ -79,7 +79,7 @@ public class Fire {
                       List<CategorySpend> variableByCategory, List<FixedCheck> fixedCheck, BigDecimal investments,
                       BigDecimal cash, BigDecimal realEstate, BigDecimal otherAssets, BigDecimal debts,
                       BigDecimal investable, Double gainShare, BigDecimal actualMonthlySaving, Double historicalXirr,
-                      Double historicalRealXirr, Inflation.Info inflation) {
+                      Double historicalRealXirr, Inflation.Info inflation, PensionPot pensionFund) {
   }
 
   public record Scenario(String key, BigDecimal rate, String fiMonth, Integer age, BigDecimal fiNumber) {
@@ -110,9 +110,12 @@ public class Fire {
   private final Inflation inflation;
   private final CategoryRepository categories;
   private final EntityManager em;
+  private final com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds;
 
   public Fire(FireSettingsRepository settings, FixedCosts fixedCosts, Portfolio portfolio, NetWorth netWorth,
-              Inflation inflation, CategoryRepository categories, EntityManager em) {
+              Inflation inflation, CategoryRepository categories, EntityManager em,
+              com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds) {
+    this.pensionFunds = pensionFunds;
     this.settings = settings;
     this.fixedCosts = fixedCosts;
     this.portfolio = portfolio;
@@ -160,7 +163,9 @@ public class Fire {
         facts.investments().subtract(gain(facts)).doubleValue(), expenses.doubleValue(),
         s.withdrawalRate().doubleValue() / 100, saving(s).doubleValue(), s.savingIncrease().doubleValue() / 100,
         s.pensionMonthly() == null ? 0 : s.pensionMonthly().doubleValue() * 12,
-        s.pensionAge() == null ? null : s.pensionAge());
+        s.pensionAge() == null ? null : s.pensionAge(),
+        facts.pensionFund() == null ? Pot.NONE : new Pot(facts.pensionFund().value().doubleValue(),
+            facts.pensionFund().monthlyContribution().doubleValue(), facts.pensionFund().accessAge()));
     return new Answer(s, facts, project(in, s.ratePrudent(), s.rateBase(), s.rateOptimistic(), ageNow));
   }
 
@@ -238,7 +243,19 @@ public class Fire {
         .divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
     return new Facts(months, fixedYearly, variableYearly, fixedYearly.add(variableYearly), spend, check, investments,
         now.cash(), now.realEstate(), now.otherAssets(), now.debts(), investable.max(BigDecimal.ZERO),
-        p.totals().gainShare(), actualSaving, p.performance().xirr(), p.performance().realXirr(), inflation.info());
+        p.totals().gainShare(), actualSaving, p.performance().xirr(), p.performance().realXirr(), inflation.info(),
+        pensionPot(s, today));
+  }
+
+  /** the pension funds as a locked pot; null when there is none */
+  private PensionPot pensionPot(Settings s, LocalDate today) {
+    com.rondinella.moneymanageapi.pension.PensionFunds.Locked locked = pensionFunds.locked(today);
+    if (locked.funds() == 0) {
+      return null;
+    }
+    int age = locked.accessAge() != null ? locked.accessAge()
+        : s.pensionAge() != null ? s.pensionAge() : com.rondinella.moneymanageapi.pension.PensionFunds.DEFAULT_ACCESS_AGE;
+    return new PensionPot(locked.value(), locked.monthlyContribution(), age, s.birthDate() != null);
   }
 
   private static int months(FixedCosts.Cadence c) {
@@ -260,7 +277,22 @@ public class Fire {
    * {@code pension} a year from {@code pensionAge} (0: none). All in euro of today.
    */
   record Inputs(YearMonth start, LocalDate birthDate, double investable, double basis, double expenses, double swr,
-                double saving, double increase, double pension, Integer pensionAge) {
+                double saving, double increase, double pension, Integer pensionAge, Pot pot) {
+  }
+
+  /**
+   * A locked pot (the pension funds): {@code value} now, {@code monthly} paid in until FI, available from
+   * {@code accessAge} (needs the birth date); before, it is not money to live on.
+   */
+  record Pot(double value, double monthly, Integer accessAge) {
+    static final Pot NONE = new Pot(0, 0, null);
+  }
+
+  /**
+   * The pension funds for FIRE: their value today, what goes in a month until FI, the age they open at (given, or the
+   * age of the state pension, or 67), and whether the birth date is there to know when that is.
+   */
+  public record PensionPot(BigDecimal value, BigDecimal monthlyContribution, int accessAge, boolean ageKnown) {
   }
 
   static Result project(Inputs in, BigDecimal prudent, BigDecimal base, BigDecimal optimistic, Integer ageNow) {
@@ -268,7 +300,8 @@ public class Fire {
     BigDecimal fiNumber = money(target(in, 0, in.investable(), in.basis()));
     List<SwrNumber> numbers = Arrays.stream(SWR_SHOWN).map(r -> new SwrNumber(r,
         money(target(new Inputs(in.start(), in.birthDate(), in.investable(), in.basis(), in.expenses(),
-            r.doubleValue() / 100, in.saving(), in.increase(), in.pension(), in.pensionAge()), 0, in.investable(), in.basis()))))
+            r.doubleValue() / 100, in.saving(), in.increase(), in.pension(), in.pensionAge(), in.pot()), 0,
+            in.investable(), in.basis()))))
         .toList();
     String[] keys = {"PRUDENT", "BASE", "OPTIMISTIC"};
     BigDecimal[] rates = {prudent, base, optimistic};
@@ -295,11 +328,11 @@ public class Fire {
     double r = base.doubleValue() / 100;
     List<Lever> levers = List.of(
         lever("SAVE_100_MORE", in, new Inputs(in.start(), in.birthDate(), in.investable(), in.basis(), in.expenses(),
-            in.swr(), in.saving() + 100, in.increase(), in.pension(), in.pensionAge()), r),
+            in.swr(), in.saving() + 100, in.increase(), in.pension(), in.pensionAge(), in.pot()), r),
         lever("EXPENSES_10_LESS", in, new Inputs(in.start(), in.birthDate(), in.investable(), in.basis(),
-            in.expenses() * 0.9, in.swr(), in.saving(), in.increase(), in.pension(), in.pensionAge()), r),
+            in.expenses() * 0.9, in.swr(), in.saving(), in.increase(), in.pension(), in.pensionAge(), in.pot()), r),
         lever("HALF_FROM_WORK", in, new Inputs(in.start(), in.birthDate(), in.investable(), in.basis(),
-            in.expenses() * 0.5, in.swr(), in.saving(), in.increase(), in.pension(), in.pensionAge()), r));
+            in.expenses() * 0.5, in.swr(), in.saving(), in.increase(), in.pension(), in.pensionAge(), in.pot()), r));
     return new Result(expenses, fiNumber, numbers, scenarios, levers, labels, lines.get(0), lines.get(1), lines.get(2),
         targets);
   }
@@ -320,16 +353,24 @@ public class Fire {
     double monthly = Math.pow(1 + yearlyRate, 1.0 / 12) - 1;
     double value = in.investable();
     double basis = Math.min(in.basis(), value);
+    // the locked pot grows at the same rate, with its contributions until FI (no work, no contributions), and counts
+    // only from its access age; without a birth date that age is never known: it never counts
+    Pot p = in.pot() == null ? Pot.NONE : in.pot();
+    double pot = p.value();
+    int opens = p.accessAge() == null || in.birthDate() == null ? Integer.MAX_VALUE
+        : monthsTo(in, in.birthDate().plusYears(p.accessAge()));
     int fi = -1;
     for (int k = 0; k <= months; k++) {
       if (k > 0) {
         double saving = in.saving() * Math.pow(1 + in.increase(), (k - 1) / 12);
         value = value * (1 + monthly) + saving;
         basis += saving;
+        pot = pot * (1 + monthly) + (fi < 0 ? p.monthly() : 0);
       }
-      values[k] = value;
+      double usable = value + (k >= opens ? pot : 0);
+      values[k] = usable;
       targets[k] = target(in, k, value, basis);
-      if (fi < 0 && value >= targets[k]) {
+      if (fi < 0 && usable >= targets[k]) {
         fi = k;
       }
     }
@@ -354,6 +395,12 @@ public class Fire {
     double yearsToPension = Math.max(0, in.pensionAge() - age);
     // never more than without the pension: a bridge longer than the perpetuity is just the perpetuity
     return Math.min(in.expenses() / in.swr(), after / in.swr() + (in.expenses() - after) * yearsToPension) * gross;
+  }
+
+  /** months from the start to the month of {@code day} (0 when it is past) */
+  private static int monthsTo(Inputs in, LocalDate day) {
+    YearMonth m = YearMonth.from(day);
+    return m.isAfter(in.start()) ? (int) java.time.temporal.ChronoUnit.MONTHS.between(in.start(), m) : 0;
   }
 
   private static String month(Inputs in, int k) {
