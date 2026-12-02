@@ -22,4 +22,6 @@ public class CategoryRule {
   String pattern;
   String direction;
   String account;
+  /** the cadence given by hand (a fixed cost added from one movement); null: read from the payments */
+  String cadence;
 }

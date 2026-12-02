@@ -150,14 +150,26 @@ public class FixedCosts {
             Long.class)
         .getSingleResult();
     Map<Long, String> patterns = new HashMap<>();
-    rulesOf.values().forEach(list -> list.forEach(r -> patterns.put(r.getId(), r.getPattern())));
-    return compute(today, months, fixed, patterns, rows, first == null ? null : first.toLocalDateTime().toLocalDate(),
-        uncategorized);
+    Map<Long, Cadence> declared = new HashMap<>();
+    rulesOf.values().forEach(list -> list.forEach(r -> {
+      patterns.put(r.getId(), r.getPattern());
+      if (r.getCadence() != null) {
+        declared.put(r.getId(), Cadence.valueOf(r.getCadence()));
+      }
+    }));
+    return compute(today, months, fixed, patterns, declared, rows,
+        first == null ? null : first.toLocalDateTime().toLocalDate(), uncategorized);
   }
 
   /** the numbers from the rows, without the database: see the class comment */
   public static Answer compute(LocalDate today, int monthsAsked, List<Category> fixed, Map<Long, String> patterns,
                                List<Row> rows, LocalDate firstData, long uncategorized) {
+    return compute(today, monthsAsked, fixed, patterns, Map.of(), rows, firstData, uncategorized);
+  }
+
+  /** {@code declared}: the cadence given by hand to a rule, used when the payments do not say one (yet) */
+  public static Answer compute(LocalDate today, int monthsAsked, List<Category> fixed, Map<Long, String> patterns,
+                               Map<Long, Cadence> declared, List<Row> rows, LocalDate firstData, long uncategorized) {
     int months = Math.max(1, Math.min(monthsAsked, MAX_MONTHS));
     YearMonth current = YearMonth.from(today);
     LocalDate to = current.atDay(1);
@@ -220,7 +232,7 @@ public class FixedCosts {
 
     Map<Long, String> names = fixed.stream().collect(Collectors.toMap(Category::getId, Category::getName));
     return new Answer(EURO, months, used, from, to.minusDays(1), current.toString(), monthly, yearly(total, used),
-        setAside(monthly), STEP, money(totalMonth), costs, upcoming(today, names, patterns, rows), otherCurrencies,
+        setAside(monthly), STEP, money(totalMonth), costs, upcoming(today, names, patterns, declared, rows), otherCurrencies,
         uncategorized);
   }
 
@@ -236,7 +248,8 @@ public class FixedCosts {
     return monthly.divide(step, 0, RoundingMode.CEILING).multiply(step);
   }
 
-  static List<Upcoming> upcoming(LocalDate today, Map<Long, String> names, Map<Long, String> patterns, List<Row> rows) {
+  static List<Upcoming> upcoming(LocalDate today, Map<Long, String> names, Map<Long, String> patterns,
+                                 Map<Long, Cadence> declared, List<Row> rows) {
     Map<List<Object>, List<Row>> groups = new LinkedHashMap<>();
     for (Row row : rows) {
       if (row.amount().signum() < 0) {
@@ -255,6 +268,9 @@ public class FixedCosts {
       group.forEach(r -> payments.merge(r.day(), r.amount().negate(), BigDecimal::add));
       List<LocalDate> days = new ArrayList<>(payments.keySet());
       Cadence cadence = cadence(days);
+      if (cadence == Cadence.UNKNOWN && any.ruleId() != null) {
+        cadence = declared.getOrDefault(any.ruleId(), Cadence.UNKNOWN);
+      }
       List<BigDecimal> lastAmounts = new ArrayList<>(payments.values());
       BigDecimal amount = median(lastAmounts.subList(Math.max(0, lastAmounts.size() - LAST_PAYMENTS), lastAmounts.size()));
       LocalDate last = days.getLast();
