@@ -31,4 +31,7 @@ public class OtherAsset {
   private LocalDate valuedOn;
   /** a credit (RECEIVABLE) that follows this debt: worth what is left of it on every day (see {@link Schedule}) */
   private Long followsDebtId;
+  /** a credit that follows the movements (CreditMovements): texts of the money given and repaid */
+  private String givenText;
+  private String repaidText;
 }

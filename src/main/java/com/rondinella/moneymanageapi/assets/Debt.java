@@ -32,5 +32,7 @@ public class Debt {
   /** the amortisation plan (all or none, see {@link Schedule}): borrowed, day of the first instalment, instalments */
   private BigDecimal principal;
   private LocalDate firstPayment;
+  /** when the money arrived: from then the whole principal is owed, until the plan starts */
+  private LocalDate disbursedOn;
   private Integer payments;
 }

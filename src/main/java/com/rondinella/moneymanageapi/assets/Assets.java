@@ -40,7 +40,7 @@ public class Assets {
 
   /** {@code followsDebtId}: a credit (RECEIVABLE) worth what is left of that debt; then value and currency are its */
   public record OtherAssetRequest(String name, String kind, BigDecimal value, String currency, LocalDate valuedOn,
-                                  Long followsDebtId) {
+                                  Long followsDebtId, String givenText, String repaidText) {
   }
 
   /**
@@ -49,11 +49,13 @@ public class Assets {
    */
   public record DebtRequest(String name, BigDecimal balance, String currency, BigDecimal annualRate,
                             BigDecimal monthlyPayment, LocalDate endDate, BigDecimal principal, LocalDate firstPayment,
-                            Integer payments) {
+                            Integer payments, LocalDate disbursedOn) {
   }
 
+  /** a credit that follows the movements: its texts, and what was given and repaid by today */
   public record OtherAssetView(Long id, String name, String kind, BigDecimal value, String currency, LocalDate valuedOn,
-                               Long followsDebtId) {
+                               Long followsDebtId, String givenText, String repaidText, BigDecimal given,
+                               BigDecimal repaid) {
   }
 
   /**
@@ -67,7 +69,7 @@ public class Assets {
   /** {@code balance}: what is left today (by the plan when there is one, {@code planned}) */
   public record DebtView(Long id, String name, BigDecimal balance, String currency, BigDecimal annualRate,
                          BigDecimal monthlyPayment, LocalDate endDate, Payoff payoff, BigDecimal principal,
-                         LocalDate firstPayment, Integer payments, boolean planned) {
+                         LocalDate firstPayment, Integer payments, boolean planned, LocalDate disbursedOn) {
   }
 
   /** what counts today in one currency; debts are negative, net = real estate + other assets + debts */
@@ -93,9 +95,11 @@ public class Assets {
   private final RealEstateService realEstateService;
   private final OtherAssetRepository others;
   private final DebtRepository debts;
+  private final jakarta.persistence.EntityManager em;
 
   public Assets(RealEstateRepository realEstates, RealEstateService realEstateService, OtherAssetRepository others,
-                DebtRepository debts) {
+                DebtRepository debts, jakarta.persistence.EntityManager em) {
+    this.em = em;
     this.realEstates = realEstates;
     this.realEstateService = realEstateService;
     this.others = others;
@@ -109,8 +113,10 @@ public class Assets {
         .map(e -> view(e, timelines.get(e.getId()), today))
         .sorted(byValue(RealEstateView::ownedValue).thenComparing(RealEstateView::id)).toList();
     Map<Long, Debt> byId = debtsById();
+    Map<Long, java.util.NavigableMap<LocalDate, CreditMovements.Sums>> credits = credits();
     List<OtherAsset> owned = others.findAll().stream()
-        .sorted(byValue((OtherAsset a) -> Schedule.valueOn(a, byId, today)).thenComparing(OtherAsset::getId)).toList();
+        .sorted(byValue((OtherAsset a) -> Schedule.valueOn(a, byId, credits, today)).thenComparing(OtherAsset::getId))
+        .toList();
     List<Debt> owed = debts.findAll().stream()
         .sorted(byValue((Debt d) -> Schedule.balance(d, today)).thenComparing(Debt::getId)).toList();
 
@@ -122,7 +128,7 @@ public class Assets {
       }
     }
     for (OtherAsset asset : owned) {
-      BigDecimal value = Schedule.valueOn(asset, byId, today);
+      BigDecimal value = Schedule.valueOn(asset, byId, credits, today);
       if (value != null) {
         add(sums, currencyOf(asset.getCurrency()), 1, value);
       }
@@ -138,7 +144,7 @@ public class Assets {
       }
     });
     return new Answer(EURO, today, estates,
-        owned.stream().map(a -> view(a, byId, today)).toList(),
+        owned.stream().map(a -> view(a, byId, credits, today)).toList(),
         owed.stream().map(d -> view(d, today)).toList(),
         totals);
   }
@@ -150,14 +156,16 @@ public class Assets {
     }
     OtherAsset asset = new OtherAsset();
     fill(asset, request, today);
-    return view(others.save(asset), debtsById(), today);
+    OtherAsset saved = others.saveAndFlush(asset);
+    return view(saved, debtsById(), credits(), today);
   }
 
   @Transactional
   public OtherAssetView update(long id, OtherAssetRequest request, LocalDate today) {
     OtherAsset asset = others.findById(id).orElseThrow(NoSuchElementException::new);
     fill(asset, request, today);
-    return view(others.save(asset), debtsById(), today);
+    OtherAsset saved = others.saveAndFlush(asset);
+    return view(saved, debtsById(), credits(), today);
   }
 
   @Transactional
@@ -196,6 +204,28 @@ public class Assets {
       throw Checks.bad("KIND");
     }
     asset.setKind(request.kind());
+    String given = request.givenText() == null ? null : request.givenText().strip();
+    String repaid = request.repaidText() == null ? null : request.repaidText().strip();
+    if (given != null && !given.isEmpty()) {
+      // a credit that follows the movements of the money given and repaid: its value comes from them
+      if (!"RECEIVABLE".equals(request.kind()) || request.followsDebtId() != null) {
+        throw Checks.bad("FOLLOWS_KIND");
+      }
+      if (given.length() > 500 || (repaid != null && repaid.length() > 500)
+          || CreditMovements.texts(given).stream().anyMatch(t -> t.length() < 3)
+          || CreditMovements.texts(repaid).stream().anyMatch(t -> t.length() < 3)) {
+        throw Checks.bad("FOLLOWS_TEXT");
+      }
+      asset.setFollowsDebtId(null);
+      asset.setGivenText(given);
+      asset.setRepaidText(repaid == null || repaid.isEmpty() ? null : repaid);
+      asset.setEstimatedValue(BigDecimal.ZERO);
+      asset.setCurrency(EURO);
+      asset.setValuedOn(null);
+      return;
+    }
+    asset.setGivenText(null);
+    asset.setRepaidText(null);
     if (request.followsDebtId() != null) {
       // a credit worth what is left of a debt: its value and currency come from the debt
       if (!"RECEIVABLE".equals(request.kind())) {
@@ -235,6 +265,12 @@ public class Assets {
       debt.setPrincipal(Checks.amount(request.principal()));
       debt.setFirstPayment(Checks.date(request.firstPayment(), today));
       debt.setPayments(request.payments());
+      // when the money arrived: not after the first instalment
+      LocalDate disbursed = Checks.date(request.disbursedOn(), today);
+      if (disbursed != null && disbursed.isAfter(debt.getFirstPayment())) {
+        throw Checks.bad("PLAN_DISBURSED");
+      }
+      debt.setDisbursedOn(disbursed);
       // what is left today by the plan; the end is the last instalment when none is written
       debt.setBalance(Schedule.balance(debt, today));
       if (debt.getEndDate() == null) {
@@ -244,6 +280,7 @@ public class Assets {
       debt.setPrincipal(null);
       debt.setFirstPayment(null);
       debt.setPayments(null);
+      debt.setDisbursedOn(null);
       debt.setBalance(Checks.amount(request.balance()));
     }
   }
@@ -262,9 +299,10 @@ public class Assets {
   @Transactional(readOnly = true)
   public BigDecimal liquidOthers(LocalDate today) {
     Map<Long, Debt> byId = debtsById();
+    Map<Long, java.util.NavigableMap<LocalDate, CreditMovements.Sums>> credits = credits();
     BigDecimal sum = BigDecimal.ZERO;
     for (OtherAsset a : others.findAll()) {
-      BigDecimal value = Schedule.valueOn(a, byId, today);
+      BigDecimal value = Schedule.valueOn(a, byId, credits, today);
       if (("RECEIVABLE".equals(a.getKind()) || "CASH".equals(a.getKind())) && EURO.equals(currencyOf(a.getCurrency()))
           && value != null) {
         sum = sum.add(value);
@@ -336,10 +374,28 @@ public class Assets {
     return (int) (from.plusMonths(months).isBefore(to) ? months + 1 : months);
   }
 
-  private static OtherAssetView view(OtherAsset a, Map<Long, Debt> debts, LocalDate today) {
+  private static OtherAssetView view(OtherAsset a, Map<Long, Debt> debts,
+                                     Map<Long, java.util.NavigableMap<LocalDate, CreditMovements.Sums>> credits, LocalDate today) {
+    if (CreditMovements.follows(a)) {
+      CreditMovements.Sums s = CreditMovements.on(credits.get(a.getId()), today);
+      return new OtherAssetView(a.getId(), a.getName(), a.getKind(), s.left().max(BigDecimal.ZERO), a.getCurrency(), null,
+          null, a.getGivenText(), a.getRepaidText(), s.given(), s.repaid());
+    }
     BigDecimal value = a.getFollowsDebtId() != null ? Schedule.valueOn(a, debts, today) : a.getEstimatedValue();
     return new OtherAssetView(a.getId(), a.getName(), a.getKind(), value, a.getCurrency(), a.getValuedOn(),
-        a.getFollowsDebtId());
+        a.getFollowsDebtId(), null, null, null, null);
+  }
+
+  /** the credits that follow the movements: their sums by day (read from the movements once) */
+  @Transactional(readOnly = true)
+  public Map<Long, java.util.NavigableMap<LocalDate, CreditMovements.Sums>> credits() {
+    List<OtherAsset> all = others.findAll();
+    if (all.stream().noneMatch(CreditMovements::follows)) {
+      return Map.of();
+    }
+    return CreditMovements.of(all, em.createQuery("SELECT t FROM BankTransaction t WHERE t.source <> "
+        + "com.rondinella.moneymanageapi.banktransactions.BankTransaction.Source.DERIVED",
+        com.rondinella.moneymanageapi.banktransactions.BankTransaction.class).getResultList());
   }
 
   private static DebtView view(Debt d, LocalDate today) {
@@ -347,7 +403,7 @@ public class Assets {
     return new DebtView(d.getId(), d.getName(), balance, d.getCurrency(), d.getAnnualRate(),
         d.getMonthlyPayment(), d.getEndDate(),
         payoff(balance, d.getAnnualRate(), d.getMonthlyPayment(), d.getEndDate(), today), d.getPrincipal(),
-        d.getFirstPayment(), d.getPayments(), Schedule.planned(d));
+        d.getFirstPayment(), d.getPayments(), Schedule.planned(d), d.getDisbursedOn());
   }
 
   /** largest first, rows without a value last */
