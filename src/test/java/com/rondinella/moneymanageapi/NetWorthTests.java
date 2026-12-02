@@ -102,7 +102,8 @@ class NetWorthTests {
     assertEquals(0, SAMPLE_FLAT.compareTo(dec(today.get("realEstate"))));
     assertTrue(dec(today.get("investments")).signum() > 0, "the sample ETF is worth something");
     assertEquals(0, SAMPLE_CAR.add(SAMPLE_GOLD).compareTo(dec(today.get("otherAssets"))));
-    assertEquals(0, SAMPLE_LOAN.negate().compareTo(dec(today.get("debts"))));
+    // the loan, and the taxes on the gains the sample sales realised (Taxes)
+    assertEquals(0, SAMPLE_LOAN.negate().subtract(dec(answer.get("taxes").get("owed"))).compareTo(dec(today.get("debts"))));
     assertEquals(0, dec(today.get("cash")).add(dec(today.get("investments"))).add(dec(today.get("realEstate")))
         .add(dec(today.get("otherAssets"))).add(dec(today.get("debts"))).compareTo(dec(today.get("total"))));
     assertEquals(today().minusDays(30).toString(), answer.get("before").get("date").asString());
@@ -186,7 +187,8 @@ class NetWorthTests {
     assertEquals(0, SAMPLE_CASH.compareTo(dec(answer.get("today").get("cash"))), "the dollars are not in the cash");
     assertEquals(0, SAMPLE_FLAT.compareTo(dec(answer.get("today").get("realEstate"))));
     assertEquals(0, SAMPLE_CAR.add(SAMPLE_GOLD).compareTo(dec(answer.get("today").get("otherAssets"))), "no pounds");
-    assertEquals(0, SAMPLE_LOAN.negate().compareTo(dec(answer.get("today").get("debts"))), "no francs");
+    assertEquals(0, SAMPLE_LOAN.negate().subtract(dec(answer.get("taxes").get("owed")))
+        .compareTo(dec(answer.get("today").get("debts"))), "no francs");
   }
 
   @Test

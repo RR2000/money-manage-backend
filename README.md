@@ -111,6 +111,22 @@ and tick "sample data", or leave it empty and upload your own files. Every accou
   decimals), `DATE_IN_FUTURE`, `DATE_RANGE` (1900 to 100 years ahead), `TOO_MANY` (500 of a type); an id that is not
   there is a 404. A property in the list has `currentEstimatedValue` (its value today), `ownedValue` (times the share
   owned: this goes in the totals) and `valueKind` (where the value comes from).
+- **Taxes on realised gains**: `GET /api/taxes` gives the tax liabilities, the regime of every source of sales and the
+  latent taxes. From the sales of 2026 on, at a source in the declarative regime (`DECLARATIVE`, the default: Degiro as
+  `DEGIRO`, every crypto source; `ADMINISTERED`: the broker withholds the tax, nothing is owed), one liability per tax
+  year and category (`SECURITIES`, `CRYPTO`): the gains and losses of that year netted (a simplification, see Taxes),
+  times 26% for securities and, for crypto, 26% up to 2025 and 33% from 2026 (Legge 207/2024, art. 1, comma 24), due
+  on 30 June of the next year (`dueDate`, the balance of the tax return). `state`: `ACCRUING` (the year is not over),
+  `DUE`, `PAID`. Once the year is over it is closed by the F24 payment found among the movements: money out in euro
+  within two months of the due date, in a category named "Tasse" (or "Taxes", "Imposte") or with "F24" in the
+  description, of about the same amount (10%, at least 5 euro); one payment can close every liability due that day.
+  `PUT /api/taxes/liabilities/{year}/{category}` `{"paid":true,"paidOn"}` closes it by hand (`{"paid":false}` keeps it
+  open, no payment matched), `DELETE` the same address goes back to automatic (400 `TAX_YEAR`, `TAX_CATEGORY`,
+  `TAX_PAID_ON`). `PUT /api/taxes/regimes/{source}` `{"regime"}` sets a regime (400 `TAX_SOURCE`, `TAX_REGIME`). The open
+  liabilities are debts in the net worth (from the sale to the payment) and on the assets page (`taxes`); the net
+  worth also gives `taxes`: the open ones, what they add up to (`owed`), the latent taxes (`latent`: 26% of the
+  positive gain of each position, the crypto rate of this year on the unrealised crypto gain) and `netOfLatent` (the
+  total less them, for information: they are not in the total).
 - **Real estate and its value over time**: `GET|POST /api/realestate`, `GET|PUT|DELETE /api/realestate/{id}` with name,
   address, purchase date and price, monthly rent and expenses, currency and the cadastral data, all optional:
   `municipality`, `municipalityCode` (codice catastale, a letter and three digits), `cadastralSheet`, `cadastralParcel`,

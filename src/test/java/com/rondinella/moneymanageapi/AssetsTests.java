@@ -71,6 +71,17 @@ class AssetsTests {
         .andExpect(status().isBadRequest()).andExpect(status().reason(code));
   }
 
+  /** what the open taxes on realised gains add up to (in the euro debts) */
+  private static BigDecimal owedTaxes(JsonNode assets) {
+    BigDecimal sum = BigDecimal.ZERO;
+    for (JsonNode l : assets.get("taxes")) {
+      if (!"PAID".equals(l.get("state").asString())) {
+        sum = sum.add(l.get("amount").decimalValue());
+      }
+    }
+    return sum;
+  }
+
   private static void same(String expected, JsonNode actual) {
     assertEquals(0, new BigDecimal(expected).compareTo(actual.decimalValue()), expected + " != " + actual);
   }
@@ -104,8 +115,10 @@ class AssetsTests {
     assertEquals("EUR", totals.get(0).get("currency").asString());
     same("193834", totals.get(0).get("realEstate"));
     same("11900", totals.get(0).get("otherAssets"));
-    same("-6200", totals.get(0).get("debts"));
-    same("199534", totals.get(0).get("net"));
+    // the loan, and the taxes on the gains the sample sales realised (Taxes)
+    BigDecimal taxes = owedTaxes(a);
+    same(new BigDecimal("-6200").subtract(taxes).toPlainString(), totals.get(0).get("debts"));
+    same(new BigDecimal("199534").subtract(taxes).toPlainString(), totals.get(0).get("net"));
   }
 
   @Test
@@ -193,7 +206,7 @@ class AssetsTests {
     JsonNode totals = a.get("totals");
     assertEquals(3, totals.size());
     assertEquals("EUR", totals.get(0).get("currency").asString());
-    same("199534", totals.get(0).get("net"));
+    same(new BigDecimal("199534").subtract(owedTaxes(a)).toPlainString(), totals.get(0).get("net"));
     assertEquals("CHF", totals.get(1).get("currency").asString());
     same("300000", totals.get(1).get("realEstate"));
     assertEquals("USD", totals.get(2).get("currency").asString());

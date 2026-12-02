@@ -41,7 +41,9 @@ import java.util.stream.Stream;
  * without a rate, and assets and debts in another currency, are left out of the total and counted apart.
  * Real estate counts from its purchase date on with the value of its timeline that day, a step function, times the
  * share owned ({@link RealEstateTimeline}); another asset from the day of its estimate on (on every day without
- * one), a debt with what is left today on every day: its past is not rebuilt (see {@link Assets}).
+ * one), a debt with what is left today on every day: its past is not rebuilt (see {@link Assets}). The taxes owed on
+ * realised gains are debts too, from the sale to their payment (see Taxes); the latent taxes of what is held are not
+ * (they are shown apart, for information).
  */
 @Service
 public class NetWorth {
@@ -72,14 +74,24 @@ public class NetWorth {
    * {@code debts}: how many are in the total.
    */
   public record Answer(String currency, LocalDate from, Point today, Point before, List<Point> points, int accounts,
-                       int realEstates, int otherAssets, int debts, int instruments, Excluded excluded) {
+                       int realEstates, int otherAssets, int debts, int instruments, Excluded excluded,
+                       TaxesToday taxes) {
+  }
+
+  /**
+   * The taxes of today: the open liabilities on realised gains (in the debts) and what they add up to ({@code owed});
+   * the latent taxes of what is held, and the total net of them ({@code netOfLatent}), for information only.
+   */
+  public record TaxesToday(List<com.rondinella.moneymanageapi.taxes.TaxRules.Liability> open, BigDecimal owed,
+                           com.rondinella.moneymanageapi.taxes.Taxes.Latent latent, BigDecimal netOfLatent) {
   }
 
   /** what is in the total besides accounts and investments */
   private record Owned(List<RealEstate> estates, Map<Long, RealEstateTimeline> timelines, List<OtherAsset> others,
                        List<Debt> debts, List<NavigableMap<LocalDate, BigDecimal>> pensions, Map<Long, Debt> debtsById,
                        com.rondinella.moneymanageapi.crypto.Crypto.Snapshot crypto,
-                       Map<Long, NavigableMap<LocalDate, com.rondinella.moneymanageapi.assets.CreditMovements.Sums>> credits) {
+                       Map<Long, NavigableMap<LocalDate, com.rondinella.moneymanageapi.assets.CreditMovements.Sums>> credits,
+                       com.rondinella.moneymanageapi.taxes.TaxRules.Ledger taxes) {
   }
 
   private final DailyBalanceRepository dailyBalances;
@@ -95,6 +107,7 @@ public class NetWorth {
   private final com.rondinella.moneymanageapi.crypto.Crypto crypto;
   private final com.rondinella.moneymanageapi.assets.Assets assets;
   private final com.rondinella.moneymanageapi.fx.FxRates rates;
+  private final com.rondinella.moneymanageapi.taxes.Taxes taxes;
 
   public NetWorth(DailyBalanceRepository dailyBalances, BankTransactionRepository transactions,
                   BrokerTransactionRepository brokerTransactions, BrokerTransactionService broker,
@@ -104,8 +117,10 @@ public class NetWorth {
                   com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds,
                   @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.crypto.Crypto crypto,
                   @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.assets.Assets assets,
-                  com.rondinella.moneymanageapi.fx.FxRates rates) {
+                  com.rondinella.moneymanageapi.fx.FxRates rates,
+                  @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.taxes.Taxes taxes) {
     this.rates = rates;
+    this.taxes = taxes;
     this.assets = assets;
     this.inflation = inflation;
     this.pensionFunds = pensionFunds;
@@ -185,8 +200,9 @@ public class NetWorth {
     }
     Map<Long, Debt> debtsById = new HashMap<>();
     debts.findAll().forEach(d -> debtsById.put(d.getId(), d));
+    com.rondinella.moneymanageapi.crypto.Crypto.Snapshot coins = crypto.snapshot();
     Owned owned = new Owned(estates, realEstateService.timelines(), others, owed, pensionFunds.euroTimelines(), debtsById,
-        crypto.snapshot(), assets.credits());
+        coins, assets.credits(), taxes.ledger(coins, today));
 
     LocalDate start = from != null ? from : firstDay(owned, today);
     if (start.isAfter(today)) {
@@ -204,9 +220,14 @@ public class NetWorth {
     for (LocalDate day : days(start, today)) {
       points.add(real(point(day, cash, worth, owned), today));
     }
-    return new Answer(CURRENCY, start, points.getLast(), real(point(before, cash, worth, owned), today), points, accounts,
+    Point now = points.getLast();
+    com.rondinella.moneymanageapi.taxes.Taxes.Latent latent = taxes.latent(coins, today);
+    TaxesToday taxesToday = new TaxesToday(owned.taxes().open(), owned.taxes().owedOn(today), latent,
+        now.total().subtract(latent.total()));
+    return new Answer(CURRENCY, start, now, real(point(before, cash, worth, owned), today), points, accounts,
         estates.size(), others.size(), owed.size(), instruments,
-        new Excluded(excludedAccounts, excludedEstates, excludedOthers, excludedDebts, List.copyOf(otherCurrencies)));
+        new Excluded(excludedAccounts, excludedEstates, excludedOthers, excludedDebts, List.copyOf(otherCurrencies)),
+        taxesToday);
   }
 
   /** {@code from}, the last day of every month after it and before today, and today */
@@ -285,6 +306,8 @@ public class NetWorth {
     for (Debt debt : owned.debts()) {
       debts = debts.subtract(com.rondinella.moneymanageapi.assets.Schedule.balance(debt, day));
     }
+    // the taxes on the gains realised by then, until they are paid
+    debts = debts.subtract(owned.taxes().owedOn(day));
     BigDecimal coins = owned.crypto().valueOn(day);
     BigDecimal total = money.add(investments).add(property).add(things).add(pension).add(coins).add(debts);
     return new Point(day, money, investments, property, things, pension, coins, debts, total, total);
