@@ -88,4 +88,37 @@ class CryptoTests {
     assertEquals(value, get(auth, "/api/net-worth").get("today").get("crypto").asDouble(), 0.001);
     assertEquals(value, get(auth, "/api/fire").get("facts").get("investable").asDouble(), 0.001);
   }
+
+  @Test
+  void aBinanceHistoryMergedInNextToRevolut() throws Exception {
+    String auth = register();
+    var req = multipart("/api/crypto/import")
+        .file(new MockMultipartFile("file", "binance.csv", "text/csv",
+            com.rondinella.moneymanageapi.crypto.BinanceImporterTests.LEDGER.getBytes(StandardCharsets.UTF_8)))
+        .param("source", "binance").header("Authorization", auth);
+    JsonNode dry = JSON.readTree(mvc.perform(req.param("dryRun", "true")).andExpect(status().isOk())
+        .andReturn().getResponse().getContentAsString());
+    assertEquals("BINANCE", dry.get("source").asString());
+    int fresh = dry.get("fresh").asInt();
+    assertTrue(fresh > 10, dry.toString());
+    var write = multipart("/api/crypto/import")
+        .file(new MockMultipartFile("file", "binance.csv", "text/csv",
+            com.rondinella.moneymanageapi.crypto.BinanceImporterTests.LEDGER.getBytes(StandardCharsets.UTF_8)))
+        .param("source", "binance").param("dryRun", "false").header("Authorization", auth);
+    JsonNode written = JSON.readTree(mvc.perform(write).andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    assertEquals(fresh, written.get("added").asInt());
+    upload(auth, false, "revolut", 200);
+    JsonNode crypto = get(auth, "/api/crypto");
+    assertEquals(java.util.List.of("BINANCE", "REVOLUT"), JSON.convertValue(crypto.get("sources"), java.util.List.class));
+    // the half AAA still at Binance, at the price of its last trade (80 EUR for 0.5)
+    boolean aaa = false;
+    for (JsonNode h : crypto.get("holdings")) {
+      if (h.get("asset").asString().equals("AAA")) {
+        aaa = true;
+        assertEquals("BINANCE", h.get("source").asString());
+        assertEquals(50.0, h.get("cost").asDouble(), 0.001);
+      }
+    }
+    assertTrue(aaa, crypto.toString());
+  }
 }

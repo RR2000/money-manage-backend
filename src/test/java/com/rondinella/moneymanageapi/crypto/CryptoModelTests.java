@@ -80,7 +80,7 @@ public class CryptoModelTests {
     assertEquals(0, new BigDecimal("0.0002").compareTo(bbb.units()));
     assertEquals(0, new BigDecimal("0.75").compareTo(bbb.price()), "no stored price: the last unit price seen (the sale)");
     assertTrue(h.stream().noneMatch(x -> x.asset().equals("AAA")));
-    CryptoPortfolio.Totals t = CryptoPortfolio.totals(rows, h, today);
+    CryptoPortfolio.Totals t = CryptoPortfolio.totals(rows, prices, h, today);
     assertEquals(0, new BigDecimal("-1.31").compareTo(t.realised()), "0.20 - 1.30 + 0.03 - 0.24");
     assertEquals(0, new BigDecimal("0.24").compareTo(t.income()));
     // before the deposit and the sales: AAA (2.5 at its purchase price 0.52) and BBB (0.0402 at 1.70), no STB

@@ -57,11 +57,14 @@ public class Crypto {
 
   private final CryptoMovementRepository movements;
   private final CryptoPrices prices;
+  private final CryptoHistory history;
   private final Map<String, CryptoImporter> importers;
 
-  public Crypto(CryptoMovementRepository movements, CryptoPrices prices, List<CryptoImporter> importers) {
+  public Crypto(CryptoMovementRepository movements, CryptoPrices prices, CryptoHistory history,
+                List<CryptoImporter> importers) {
     this.movements = movements;
     this.prices = prices;
+    this.history = history;
     this.importers = importers.stream().collect(Collectors.toMap(CryptoImporter::source, i -> i));
   }
 
@@ -85,7 +88,7 @@ public class Crypto {
       }
     }
     List<String> sources = s.movements().stream().map(CryptoMovement::getSource).distinct().sorted().toList();
-    return new Overview("EUR", today, CryptoPortfolio.totals(s.movements(), holdings, today), holdings, history, sources,
+    return new Overview("EUR", today, CryptoPortfolio.totals(s.movements(), s.prices(), holdings, today), holdings, history, sources,
         prices.status());
   }
 
@@ -112,16 +115,21 @@ public class Crypto {
     if (!dryRun && !fresh.isEmpty()) {
       movements.saveAllAndFlush(fresh);
       prices.register(fresh.stream().map(CryptoMovement::getAsset).collect(Collectors.toSet()));
+      // the past prices from the first day of each asset (the daily source has only the last year)
+      Map<String, LocalDate> firstDays = new TreeMap<>();
+      fresh.forEach(m -> firstDays.merge(m.getAsset(), m.getDay(), (a, b) -> a.isBefore(b) ? a : b));
       // after the commit: before it, the prices thread would not see the assets just registered
       if (TransactionSynchronizationManager.isSynchronizationActive()) {
         TransactionSynchronizationManager.registerSynchronization(new TransactionSynchronization() {
           @Override
           public void afterCommit() {
             prices.refreshInBackground();
+            history.backfillInBackground(firstDays);
           }
         });
       } else {
         prices.refreshInBackground();
+        history.backfillInBackground(firstDays);
       }
       added = fresh.size();
     }
