@@ -184,4 +184,22 @@ class FixedCostsTests {
     assertTrue(late.getFirst().late());
     same("9.99", late.getFirst().amount());
   }
+
+  @Test
+  void aCostEveryFourYearsIsSpreadOverItsYears() {
+    // tyres every four years (cadence given by hand on the rule 30): 495 in June counts 495 / 48 a month, never in one go
+    List<Row> rows = List.of(row("2026-06-10", "-495", 3, 30L), row("2026-11-05", "-30", 4, 40L),
+        row("2026-10-05", "-30", 4, 40L), row("2026-09-05", "-30", 4, 40L));
+    FixedCosts.Answer a = FixedCosts.compute(TODAY, 12, List.of(category(3, "Gomme"), category(4, "Internet")),
+        Map.of(30L, "gomme", 40L, "fibra"), Map.of(30L, Cadence.QUADRENNIAL), rows, LocalDate.of(2024, 1, 5), 0);
+    FixedCosts.CategoryCost tyres = a.categories().stream().filter(c -> c.id() == 3).findFirst().orElseThrow();
+    same("123.75", tyres.yearly());
+    same("10.31", tyres.monthly());
+    FixedCosts.Upcoming next = a.upcoming().stream().filter(u -> u.categoryId() == 3).findFirst().orElseThrow();
+    assertEquals(Cadence.QUADRENNIAL, next.cadence());
+    assertEquals(LocalDate.of(2030, 6, 10), next.expectedOn());
+    // a biennial one found from the payments alone
+    assertEquals(Cadence.BIENNIAL, FixedCosts.cadence(days("2022-05-02", "2024-05-06", "2026-05-04")));
+    assertEquals(Cadence.QUADRENNIAL, FixedCosts.cadence(days("2022-06-10", "2026-06-10")));
+  }
 }

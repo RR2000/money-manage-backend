@@ -188,7 +188,8 @@ public class Fire {
     Map<Long, BigDecimal> planned = new HashMap<>();
     for (FixedCosts.Upcoming u : fixed.upcoming()) {
       if (u.amount() != null && u.cadence() != FixedCosts.Cadence.UNKNOWN && FixedCosts.EURO.equals(u.currency())) {
-        planned.merge(u.categoryId(), u.amount().multiply(BigDecimal.valueOf(12 / months(u.cadence()))), BigDecimal::add);
+        planned.merge(u.categoryId(), u.amount().multiply(BigDecimal.valueOf(12))
+            .divide(BigDecimal.valueOf(months(u.cadence())), 2, RoundingMode.HALF_UP), BigDecimal::add);
       }
     }
     List<FixedCheck> check = fixed.categories().stream().map(c -> new FixedCheck(c.id(), c.name(),
@@ -265,6 +266,8 @@ public class Fire {
       case QUARTERLY -> 3;
       case SEMIANNUAL -> 6;
       case ANNUAL -> 12;
+      case BIENNIAL -> 24;
+      case QUADRENNIAL -> 48;
       case UNKNOWN -> 12;
     };
   }
