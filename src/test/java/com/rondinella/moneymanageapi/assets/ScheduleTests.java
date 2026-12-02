@@ -64,4 +64,50 @@ class ScheduleTests {
     // its debt deleted: the value written
     same("1", Schedule.valueOn(credit, Map.of(), LocalDate.of(2026, 3, 20)));
   }
+
+  @Test
+  void owedFromTheDayTheMoneyArrived() {
+    Debt d = loan("5");
+    d.setDisbursedOn(LocalDate.of(2026, 1, 17));
+    same("0", Schedule.balance(d, LocalDate.of(2026, 1, 16)));
+    same("20000.00", Schedule.balance(d, LocalDate.of(2026, 1, 17)));
+    same("20000.00", Schedule.balance(d, LocalDate.of(2026, 3, 14)));
+    same("19705.91", Schedule.balance(d, LocalDate.of(2026, 3, 15)));
+  }
+
+  private static com.rondinella.moneymanageapi.banktransactions.BankTransaction move(String day, String amount, String text) {
+    var t = new com.rondinella.moneymanageapi.banktransactions.BankTransaction();
+    t.setDatetime(java.sql.Timestamp.valueOf(day + " 10:00:00"));
+    t.setAmount(new BigDecimal(amount));
+    t.setDescription(text);
+    t.setSource(com.rondinella.moneymanageapi.banktransactions.BankTransaction.Source.BANK);
+    return t;
+  }
+
+  @Test
+  void aCreditFollowsTheMoneyGivenAndRepaid() {
+    OtherAsset credit = new OtherAsset();
+    credit.setId(7L);
+    credit.setKind("RECEIVABLE");
+    credit.setGivenText("Prestito a Esempio | Concessionaria Esempio");
+    credit.setRepaidText("restituzione rata|rimborso eccedenza");
+    var moves = java.util.List.of(
+        move("2025-10-30", "-500", "Concessionaria Esempio acconto"),
+        move("2026-01-14", "-3500", "Prestito a Esempio 1a tranche To Mario"),
+        // the same text, money in from an own savings pocket: not given
+        move("2026-01-14", "3500", "Prestito a Esempio 1a tranche From Savings"),
+        move("2026-02-08", "-19000", "Prestito a Esempio 2a tranche"),
+        move("2026-03-03", "502.22", "Restituzione rata prestito"),
+        // an overpayment sent back raises the credit again
+        move("2026-03-05", "-41.24", "Rimborso eccedenza rate"),
+        move("2026-03-06", "-30", "Pizza"));
+    var credits = CreditMovements.of(java.util.List.of(credit), moves);
+    same("0", Schedule.valueOn(credit, Map.of(), credits, LocalDate.of(2025, 10, 1)));
+    same("500", Schedule.valueOn(credit, Map.of(), credits, LocalDate.of(2025, 12, 31)));
+    same("4000", Schedule.valueOn(credit, Map.of(), credits, LocalDate.of(2026, 1, 20)));
+    CreditMovements.Sums today = CreditMovements.on(credits.get(7L), LocalDate.of(2026, 4, 1));
+    same("23000", today.given());
+    same("460.98", today.repaid());
+    same("22539.02", today.left());
+  }
 }

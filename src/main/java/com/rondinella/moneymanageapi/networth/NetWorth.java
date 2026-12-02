@@ -77,7 +77,8 @@ public class NetWorth {
   /** what is in the total besides accounts and investments */
   private record Owned(List<RealEstate> estates, Map<Long, RealEstateTimeline> timelines, List<OtherAsset> others,
                        List<Debt> debts, List<NavigableMap<LocalDate, BigDecimal>> pensions, Map<Long, Debt> debtsById,
-                       com.rondinella.moneymanageapi.crypto.Crypto.Snapshot crypto) {
+                       com.rondinella.moneymanageapi.crypto.Crypto.Snapshot crypto,
+                       Map<Long, NavigableMap<LocalDate, com.rondinella.moneymanageapi.assets.CreditMovements.Sums>> credits) {
   }
 
   private final DailyBalanceRepository dailyBalances;
@@ -91,6 +92,7 @@ public class NetWorth {
   private final com.rondinella.moneymanageapi.inflation.Inflation inflation;
   private final com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds;
   private final com.rondinella.moneymanageapi.crypto.Crypto crypto;
+  private final com.rondinella.moneymanageapi.assets.Assets assets;
 
   public NetWorth(DailyBalanceRepository dailyBalances, BankTransactionRepository transactions,
                   BrokerTransactionRepository brokerTransactions, BrokerTransactionService broker,
@@ -98,7 +100,9 @@ public class NetWorth {
                   OtherAssetRepository otherAssets, DebtRepository debts,
                   com.rondinella.moneymanageapi.inflation.Inflation inflation,
                   com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds,
-                  @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.crypto.Crypto crypto) {
+                  @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.crypto.Crypto crypto,
+                  @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.assets.Assets assets) {
+    this.assets = assets;
     this.inflation = inflation;
     this.pensionFunds = pensionFunds;
     this.crypto = crypto;
@@ -177,7 +181,7 @@ public class NetWorth {
     Map<Long, Debt> debtsById = new HashMap<>();
     debts.findAll().forEach(d -> debtsById.put(d.getId(), d));
     Owned owned = new Owned(estates, realEstateService.timelines(), others, owed, pensionFunds.euroTimelines(), debtsById,
-        crypto.snapshot());
+        crypto.snapshot(), assets.credits());
 
     LocalDate start = from != null ? from : firstDay(owned, today);
     if (start.isAfter(today)) {
@@ -245,7 +249,8 @@ public class NetWorth {
     }
     BigDecimal things = BigDecimal.ZERO;
     for (OtherAsset asset : owned.others()) {
-      BigDecimal value = com.rondinella.moneymanageapi.assets.Schedule.valueOn(asset, owned.debtsById(), day);
+      BigDecimal value = com.rondinella.moneymanageapi.assets.Schedule.valueOn(asset, owned.debtsById(), owned.credits(),
+          day);
       if (value != null) {
         things = things.add(value);
       }
