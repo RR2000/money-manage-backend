@@ -1,0 +1,3 @@
+# the image needs only the jar built before it
+*
+!target/money-manage-backend-*.jar
