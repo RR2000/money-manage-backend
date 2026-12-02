@@ -34,14 +34,16 @@ public class Categories {
   static final int MAX_CATEGORIES = 200;
   static final int MAX_RULES = 1000;
 
-  public record CategoryRequest(String name, Boolean fixed) {
+  /** {@code estimatedYearly}: only for a fixed category, more than 0; null or absent: from its payments */
+  public record CategoryRequest(String name, Boolean fixed, java.math.BigDecimal estimatedYearly) {
   }
 
   /** {@code direction}: IN, OUT or empty; {@code accountId}: the id of a money account (its page) or empty */
   public record RuleRequest(Long categoryId, String pattern, String direction, String accountId) {
   }
 
-  public record CategoryView(long id, String name, boolean fixed, long movements, int rules) {
+  public record CategoryView(long id, String name, boolean fixed, long movements, int rules,
+                             java.math.BigDecimal estimatedYearly) {
   }
 
   public record RuleView(long id, long categoryId, String pattern, String direction, String accountId, String account) {
@@ -98,7 +100,7 @@ public class Categories {
     List<CategoryView> views = categories.findAll().stream()
         .sorted(Comparator.comparing((Category c) -> c.getName().toLowerCase(Locale.ROOT)).thenComparing(Category::getId))
         .map(c -> new CategoryView(c.getId(), c.getName(), c.isFixed(), counts.getOrDefault(c.getId(), 0L),
-            ruleCounts.getOrDefault(c.getId(), 0)))
+            ruleCounts.getOrDefault(c.getId(), 0), c.getEstimatedYearly()))
         .toList();
     List<RuleView> ruleViews = all.stream()
         .sorted(Comparator.comparing((CategoryRule r) -> Rules.normalize(r.getPattern())).thenComparing(CategoryRule::getId))
@@ -122,7 +124,8 @@ public class Categories {
     Category category = new Category();
     fill(category, request);
     categories.saveAndFlush(category);
-    return new CategoryView(category.getId(), category.getName(), category.isFixed(), 0, 0);
+    return new CategoryView(category.getId(), category.getName(), category.isFixed(), 0, 0,
+        category.getEstimatedYearly());
   }
 
   @Transactional
@@ -131,7 +134,7 @@ public class Categories {
     fill(category, request);
     categories.saveAndFlush(category);
     return new CategoryView(category.getId(), category.getName(), category.isFixed(), count(id),
-        rules.findByCategoryId(id).size());
+        rules.findByCategoryId(id).size(), category.getEstimatedYearly());
   }
 
   /** its rules go with it; its movements stay, without a category */
@@ -257,6 +260,12 @@ public class Categories {
     }
     category.setName(name);
     category.setFixed(request.fixed() != null && request.fixed());
+    java.math.BigDecimal estimate = request.estimatedYearly();
+    if (estimate != null && (!category.isFixed() || estimate.signum() <= 0
+        || estimate.compareTo(java.math.BigDecimal.valueOf(1_000_000)) > 0)) {
+      throw Checks.bad("ESTIMATE");
+    }
+    category.setEstimatedYearly(estimate == null ? null : estimate.setScale(2, java.math.RoundingMode.HALF_UP));
   }
 
   private void fill(CategoryRule rule, RuleRequest request, Long id) {

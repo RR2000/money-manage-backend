@@ -202,4 +202,23 @@ class FixedCostsTests {
     assertEquals(Cadence.BIENNIAL, FixedCosts.cadence(days("2022-05-02", "2024-05-06", "2026-05-04")));
     assertEquals(Cadence.QUADRENNIAL, FixedCosts.cadence(days("2022-06-10", "2026-06-10")));
   }
+
+  @Test
+  void anEstimateGivenByHandStandsForThePayments() {
+    // instalments that skip months: 300 in four months of the period; the estimate of 2684 a year counts instead
+    Category condo = category(1, "Condominio");
+    condo.setEstimatedYearly(new BigDecimal("2684.00"));
+    List<Row> rows = List.of(row("2026-01-27", "-300", 1, 10L), row("2026-02-19", "-300", 1, 10L),
+        row("2026-03-28", "-300", 1, 10L), row("2026-07-08", "-292", 1, 10L), row("2026-06-01", "-100", 2, 20L));
+    FixedCosts.Answer a = FixedCosts.compute(TODAY, 12, List.of(condo, category(2, "Internet")), Map.of(), rows,
+        LocalDate.of(2024, 1, 1), 0);
+    FixedCosts.CategoryCost c = a.categories().stream().filter(x -> x.id() == 1).findFirst().orElseThrow();
+    assertTrue(c.estimate());
+    same("2684.00", c.yearly());
+    same("223.67", c.monthly());
+    assertEquals(4, c.movements(), "the payments are still counted");
+    FixedCosts.CategoryCost net = a.categories().stream().filter(x -> x.id() == 2).findFirst().orElseThrow();
+    assertFalse(net.estimate());
+    same("2784.00", a.yearly());
+  }
 }

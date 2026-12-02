@@ -7,7 +7,12 @@ import jakarta.persistence.Id;
 import lombok.Getter;
 import lombok.Setter;
 
-/** A category of movements (rent, bills, groceries...); {@code fixed}: a fixed cost, counted on the fixed costs page. */
+import java.math.BigDecimal;
+
+/**
+ * A category of movements (rent, bills, groceries...); {@code fixed}: a fixed cost, counted on the fixed costs page;
+ * {@code estimatedYearly}: a fixed cost counted at this amount a year instead of its payments (an estimate), or null.
+ */
 @Getter
 @Setter
 @Entity
@@ -17,4 +22,5 @@ public class Category {
   Long id;
   String name;
   boolean fixed;
+  BigDecimal estimatedYearly;
 }
