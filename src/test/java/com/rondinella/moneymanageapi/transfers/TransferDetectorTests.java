@@ -132,6 +132,20 @@ class TransferDetectorTests {
   }
 
   @Test
+  void theOtherSideOfASavingsTransferBetweenTwoAccountsOfTheApp() {
+    long out = add("Checking", "2026-09-28", "Transfer to savings", "-300");
+    long in = add("Savings", "2026-09-28", "Transfer from checking", "300");
+    long degiro = add("Checking", "2026-09-29", "Mario Esempio To Stichting Degiro", "-500");
+    long refund = add("Savings", "2026-09-29", "Rimborso spese", "500");
+    TransferDetector.Result r = detect();
+    is(r, out, TransferKind.OWN, TransferReason.SAVINGS);
+    assertEquals(in, r.decisions().get(out).pair());
+    is(r, in, TransferKind.OWN, TransferReason.PAIR);
+    is(r, degiro, TransferKind.INVESTMENT, TransferReason.BROKER);
+    spending(r, refund);
+  }
+
+  @Test
   void theUserDecidesOnTop() {
     long wallet = add(REV, "2026-09-02", "Satispay app top-up Satispay Europe S.A.", "-50");
     long savings = add(REV, "2026-09-01", "To Instant Access Savings", "-500");

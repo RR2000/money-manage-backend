@@ -109,10 +109,11 @@ public final class TransferDetector {
       }
     }
 
-    // same amount out of one account and into another, a few days apart, each the only candidate of the other; only
-    // among the movements nothing has decided yet
+    // same amount out of one account and into another, a few days apart, each the only candidate of the other: among
+    // the movements nothing decided yet and the ones already found as own-account transfers (the other side of a
+    // savings transfer between two accounts of the app); never an investment, never two already decided
     Map<Long, List<Row>> candidates = new HashMap<>();
-    List<Row> open = rows.stream().filter(r -> !settled.contains(r.id()) && out.get(r.id()).kind() == null
+    List<Row> open = rows.stream().filter(r -> !settled.contains(r.id()) && out.get(r.id()).kind() != TransferKind.INVESTMENT
         && r.amount() != null && r.datetime() != null && r.account() != null
         && r.amount().abs().compareTo(PAIR_MIN) >= 0).toList();
     Map<String, List<Row>> byAmount = new HashMap<>();
@@ -124,7 +125,8 @@ public final class TransferDetector {
       for (Row a : same) {
         for (Row b : same) {
           if (a.amount().signum() < 0 && b.amount().signum() > 0 && !a.account().equals(b.account())
-              && Math.abs(Duration.between(a.datetime(), b.datetime()).toHours()) <= PAIR_DAYS * 24L) {
+              && Math.abs(Duration.between(a.datetime(), b.datetime()).toHours()) <= PAIR_DAYS * 24L
+              && (out.get(a.id()).kind() == null || out.get(b.id()).kind() == null)) {
             candidates.computeIfAbsent(a.id(), k -> new ArrayList<>()).add(b);
             candidates.computeIfAbsent(b.id(), k -> new ArrayList<>()).add(a);
           }
@@ -142,9 +144,13 @@ public final class TransferDetector {
         continue;
       }
       for (Row side : List.of(a, b)) {
-        out.put(side.id(), new Decision(TransferKind.OWN, TransferReason.PAIR, (side == a ? b : a).id()));
+        Decision now = out.get(side.id());
+        long other = (side == a ? b : a).id();
+        // a side already found keeps its reason; it only gets the movement it pairs with
+        out.put(side.id(), now.kind() == null ? new Decision(TransferKind.OWN, TransferReason.PAIR, other)
+            : new Decision(now.kind(), now.reason(), other));
         String name = nameOf(counterparties.get(side.id()));
-        if (name != null) {
+        if (name != null && now.kind() == null) {
           pairNames.merge(name, 1, Integer::sum);
         }
       }
