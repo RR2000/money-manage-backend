@@ -146,10 +146,14 @@ public final class RealEstateTimeline {
 
   /**
    * What a change added to the estimate on its day: the estimate with it minus the estimate without it, with the
-   * same quote. Null when there is no estimate on that day.
+   * same quote. Null when there is no estimate on that day, and for the first change: it says what the property is
+   * like from the start, there is nothing before it to compare with.
    */
   public BigDecimal gainOf(RealEstateChange change) {
     LocalDate day = change.getEffectiveOn();
+    if (changes.isEmpty() || !changes.getFirst().getEffectiveOn().isBefore(day)) {
+      return null;
+    }
     RealEstateOmiQuote quote = quoteOn(day);
     Estimate after = estimate(characteristicsOn(day), quote, own);
     Estimate before = estimate(characteristicsBefore(day), quote, own);

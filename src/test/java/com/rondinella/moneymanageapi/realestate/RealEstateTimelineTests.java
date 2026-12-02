@@ -135,6 +135,17 @@ class RealEstateTimelineTests {
     assertNull(t.gainOf(change(LocalDate.of(2024, 1, 1), null, "A4", null)), "no quote that day");
   }
 
+  private static final RealEstateChange FIRST = change(BOUGHT, "70", "F", "FAIR");
+
+  @Test
+  void theFirstChangeHasNoGainEvenWithAnEstimateOnItsDay() {
+    RealEstate flat = estate(BOUGHT, "50000");
+    flat.setCadastralSurfaceM2(d("80"));
+    var t = new RealEstateTimeline(flat, List.of(), List.of(quote(2022, 2, "1000", "1000")), List.of(FIRST), Map.of());
+    assertNotNull(t.estimateOn(BOUGHT), "there is an estimate that day");
+    assertNull(t.gainOf(FIRST), "but nothing before the first change to compare with");
+  }
+
   @Test
   void onOneDayAValuationWinsOverThePurchaseWhichWinsOverTheEstimate() {
     RealEstate flat = estate(BOUGHT, "50000");
