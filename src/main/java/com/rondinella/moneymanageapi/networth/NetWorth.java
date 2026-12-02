@@ -37,7 +37,8 @@ import java.util.stream.Stream;
 /**
  * The net worth of the user over time: cash (the balances of the accounts), investments (the worth of the portfolio),
  * real estate, other assets and debts, at the end of every month and today. Only euro: accounts, real estate, other
- * assets and debts in another currency are left out of the total and counted apart (nothing is converted).
+ * accounts in another currency are converted to euro with the ECB rate of each day (FxRates); accounts in a currency
+ * without a rate, and assets and debts in another currency, are left out of the total and counted apart.
  * Real estate counts from its purchase date on with the value of its timeline that day, a step function, times the
  * share owned ({@link RealEstateTimeline}); another asset from the day of its estimate on (on every day without
  * one), a debt with what is left today on every day: its past is not rebuilt (see {@link Assets}).
@@ -93,6 +94,7 @@ public class NetWorth {
   private final com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds;
   private final com.rondinella.moneymanageapi.crypto.Crypto crypto;
   private final com.rondinella.moneymanageapi.assets.Assets assets;
+  private final com.rondinella.moneymanageapi.fx.FxRates rates;
 
   public NetWorth(DailyBalanceRepository dailyBalances, BankTransactionRepository transactions,
                   BrokerTransactionRepository brokerTransactions, BrokerTransactionService broker,
@@ -101,7 +103,9 @@ public class NetWorth {
                   com.rondinella.moneymanageapi.inflation.Inflation inflation,
                   com.rondinella.moneymanageapi.pension.PensionFunds pensionFunds,
                   @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.crypto.Crypto crypto,
-                  @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.assets.Assets assets) {
+                  @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.assets.Assets assets,
+                  com.rondinella.moneymanageapi.fx.FxRates rates) {
+    this.rates = rates;
     this.assets = assets;
     this.inflation = inflation;
     this.pensionFunds = pensionFunds;
@@ -130,15 +134,16 @@ public class NetWorth {
       currencies.putIfAbsent((String) row[0], (String) row[1]);
     }
     Set<String> otherCurrencies = new TreeSet<>();
-    List<NavigableMap<LocalDate, BigDecimal>> cash = new ArrayList<>();
+    List<Cash> cash = new ArrayList<>();
+    com.rondinella.moneymanageapi.fx.FxRates.Table fx = rates.table();
     int accounts = 0;
     int excludedAccounts = 0;
     for (String account : Stream.concat(transactions.findDistinctAccounts().stream(), balances.keySet().stream())
         .distinct().toList()) {
       String currency = currencies.getOrDefault(account, CURRENCY);
-      if (CURRENCY.equalsIgnoreCase(currency)) {
+      if (fx.knows(currency)) {
         accounts++;
-        cash.add(balances.getOrDefault(account, new TreeMap<>()));
+        cash.add(new Cash(currency.toUpperCase(), balances.getOrDefault(account, new TreeMap<>()), fx));
       } else {
         excludedAccounts++;
         otherCurrencies.add(currency.toUpperCase());
@@ -228,13 +233,25 @@ public class NetWorth {
         p.total().multiply(BigDecimal.valueOf(factor)).setScale(2, java.math.RoundingMode.HALF_UP));
   }
 
-  private static Point point(LocalDate day, List<NavigableMap<LocalDate, BigDecimal>> cash,
-                             NavigableMap<LocalDate, BigDecimal> worth, Owned owned) {
+  /** the balances of an account by day in its currency, and the rates to turn them into euro */
+  private record Cash(String currency, NavigableMap<LocalDate, BigDecimal> balances,
+                      com.rondinella.moneymanageapi.fx.FxRates.Table fx) {
+
+    BigDecimal euroOn(LocalDate day) {
+      Map.Entry<LocalDate, BigDecimal> last = balances.floorEntry(day);
+      if (last == null) {
+        return null;
+      }
+      return CURRENCY.equals(currency) ? last.getValue() : fx.toEuro(last.getValue(), currency, day);
+    }
+  }
+
+  private static Point point(LocalDate day, List<Cash> cash, NavigableMap<LocalDate, BigDecimal> worth, Owned owned) {
     BigDecimal money = BigDecimal.ZERO;
-    for (NavigableMap<LocalDate, BigDecimal> account : cash) {
-      Map.Entry<LocalDate, BigDecimal> last = account.floorEntry(day);
-      if (last != null) {
-        money = money.add(last.getValue());
+    for (Cash account : cash) {
+      BigDecimal value = account.euroOn(day);
+      if (value != null) {
+        money = money.add(value);
       }
     }
     Map.Entry<LocalDate, BigDecimal> invested = worth.floorEntry(day);
