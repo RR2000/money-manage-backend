@@ -122,10 +122,26 @@ and tick "sample data", or leave it empty and upload your own files. Every accou
     middle of the band (min and max EUR/m2) of the semester, entered by the user from the Agenzia delle Entrate
     consultation (https://www1.agenziaentrate.gov.it/servizi/Consultazione/ricerca.htm, or the map at
     https://www1.agenziaentrate.gov.it/servizi/geopoi_omi/index.php): `PUT|DELETE /api/realestate/{id}/omi/{year}/{half}`
-    `{"minPerM2","maxPerM2","zone"}` (half 1 = January to June; `SEMESTER`, `OMI_RANGE`). The quotes are not fetched:
-    the public consultation has no API, and the bulk data (CC BY 4.0) needs a login to the Agency's reserved area.
-    A day uses the quote of the latest semester that started on or before it, so past semesters can be filled in to
-    rebuild the past. The range of the estimate uses the minimum and the maximum of the band.
+    `{"minPerM2","maxPerM2","zone"}` (half 1 = January to June; `SEMESTER`, `OMI_RANGE`). A day uses the quote of the
+    latest semester that started on or before it, so past semesters can be filled in to rebuild the past. The range of
+    the estimate uses the minimum and the maximum of the band. Every quote says its `source`: `MANUAL` (typed in) or
+    `OMI_AUTO` (read from the site, below); typing a quote over one read from the site makes it the user's.
+  - **OMI quotes read from the site** (`OmiFetch`, `OmiSite`): money reads them itself from the Agenzia delle Entrate
+    public consultation, with plain HTTP and no login, the same form a person fills in (the data: CC BY 4.0, "Agenzia
+    delle Entrate - OMI"). The property says where it is and which row is its own:
+    `PUT /api/realestate/{id}/omi-settings` `{"province","zone","band","type","condition","auto"}` (province `TO`, zone
+    `C2`, band as the site writes it, type one of `GET /api/realestate/omi/options`, condition `NORMALE`, `OTTIMO` or
+    `SCADENTE`; the municipality is `municipalityCode`; `auto` needs province, municipality, zone and type:
+    `OMI_NOT_SET`, `OMI_PROVINCE`, `OMI_ZONE`, `OMI_TYPE`, `OMI_CONDITION`). `GET /api/realestate/omi/zones?province=TO&
+    municipality=H501` lists the zones of the newest semester, to pick one. `POST /api/realestate/{id}/omi/fetch` reads
+    now, and with `auto` on it runs by itself on the 3rd of every month at 05:40 (Europe/Rome; semesters come out
+    twice a year). It reads the semesters from the one of the purchase date (only the newest without one; at most 24)
+    to the newest on the site, only the ones without a quote: a quote already there is never touched, and one typed in
+    by the user never overwritten. One request for the semesters of the province, then two for each semester read
+    (the zones of that semester, the quotes of the zone), one after the other with a pause of a second. The outcome is
+    on the property (`omiCheckedAt`, `omiStatus`: `OK`, `NOT_SET`, `OFF`, `UNREACHABLE`, `HTTP_<code>`, `BAD_PAGE` when
+    the page is not the one expected, `NO_DATA`, `NO_ZONE`, `NO_ROW`); a semester that fails stops the reading and
+    nothing of it is saved. Off for the whole server with `MONEY_OMI_ENABLED=false` (`app.omi.enabled`).
   - **The coefficients** (`GET /api/realestate/coefficients`, options and default factors, documented in
     `RealEstateCoefficients`): energy class (E = 1, A4 1.15 ... G 0.95), condition (OMI quotes are for normal
     condition: fair = 1, to renovate 0.80 ... new 1.15), floor and lift (ground 0.90 ... top floor with lift 1.05),
@@ -318,6 +334,7 @@ The database user must be able to create schemas in its database (one schema per
 | `MONEY_ENABLEBANKING_KEY` | empty (off) | the application's private key: its PEM file in base64 on one line (`base64 -w0 key.pem`) |
 | `MONEY_BANKING_USERS` | empty (off) | ids of the users who may use open banking, comma separated (the others get 404) |
 | `MONEY_CORS_ORIGINS` | empty (closed) | only for a web app on another origin |
+| `MONEY_OMI_ENABLED` | `true` | `false`: money never reads the OMI quotes from the Agenzia delle Entrate site |
 | `MONEY_DEMO_ENABLED` | `false` | `true`: "Try the demo", `POST /api/demo` makes a sandbox with the sample data |
 | `MONEY_DEMO_PER_IP` | `3` | new sandboxes an hour from one client address |
 | `MONEY_DEMO_MAX_ACTIVE` | `50` | sandboxes open at the same time, for the whole site |
