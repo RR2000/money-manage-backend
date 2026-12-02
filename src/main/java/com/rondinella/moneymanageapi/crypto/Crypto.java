@@ -25,7 +25,8 @@ import java.util.stream.Collectors;
 
 /**
  * The crypto of the user: holdings by source and asset, their value over time, cost, gains and income, and the files of
- * the exchanges merged in (only the rows not there yet are added). Prices: {@link CryptoPrices}.
+ * the exchanges merged in (only the rows not there yet are added); the watch-only wallets count from their first
+ * reading ({@link CryptoWallets}). Prices: {@link CryptoPrices}.
  */
 @Service
 public class Crypto {
@@ -59,18 +60,22 @@ public class Crypto {
   private final CryptoPrices prices;
   private final CryptoHistory history;
   private final Map<String, CryptoImporter> importers;
+  private final CryptoWallets wallets;
 
   public Crypto(CryptoMovementRepository movements, CryptoPrices prices, CryptoHistory history,
-                List<CryptoImporter> importers) {
+                List<CryptoImporter> importers, CryptoWallets wallets) {
     this.movements = movements;
     this.prices = prices;
     this.history = history;
+    this.wallets = wallets;
     this.importers = importers.stream().collect(Collectors.toMap(CryptoImporter::source, i -> i));
   }
 
+  /** the stored movements, and the readings of the watch-only wallets as movements of their own sources */
   @Transactional(readOnly = true)
   public Snapshot snapshot() {
-    List<CryptoMovement> all = movements.findAll();
+    List<CryptoMovement> all = new ArrayList<>(movements.findAll());
+    all.addAll(wallets.movements(all));
     Set<String> assets = all.stream().map(CryptoMovement::getAsset).collect(Collectors.toSet());
     return new Snapshot(all, prices.prices(assets));
   }

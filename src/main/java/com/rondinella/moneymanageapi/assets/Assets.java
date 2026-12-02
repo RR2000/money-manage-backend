@@ -25,7 +25,8 @@ import java.util.function.Function;
  * their totals today by currency (never converted). The rules of what counts on a day are the same as in the net
  * worth: real estate with the value of its timeline that day times the share owned ({@link RealEstateTimeline}, from
  * its purchase date on), another asset from the day of its estimate on (on every day when the day is not known), a
- * debt with what is left today on every day (its past is not rebuilt).
+ * debt with what is left today on every day (its past is not rebuilt). The taxes on realised gains (Taxes) are listed
+ * apart, and the open ones are debts in euro.
  */
 @Service
 public class Assets {
@@ -86,9 +87,13 @@ public class Assets {
                                String currency, BigDecimal ownershipPercent, BigDecimal ownedValue, String valueKind) {
   }
 
-  /** {@code totals}: euro first (always there), then the other currencies in alphabetical order */
+  /**
+   * {@code totals}: euro first (always there), then the other currencies in alphabetical order; {@code taxes}: the
+   * liabilities of the taxes on realised gains, open and paid (the open ones are in the euro debts).
+   */
   public record Answer(String currency, LocalDate today, List<RealEstateView> realEstates, List<OtherAssetView> otherAssets,
-                       List<DebtView> debts, List<Total> totals) {
+                       List<DebtView> debts, List<Total> totals,
+                       List<com.rondinella.moneymanageapi.taxes.TaxRules.Liability> taxes) {
   }
 
   private final RealEstateRepository realEstates;
@@ -96,10 +101,13 @@ public class Assets {
   private final OtherAssetRepository others;
   private final DebtRepository debts;
   private final jakarta.persistence.EntityManager em;
+  private final com.rondinella.moneymanageapi.taxes.Taxes taxes;
 
   public Assets(RealEstateRepository realEstates, RealEstateService realEstateService, OtherAssetRepository others,
-                DebtRepository debts, jakarta.persistence.EntityManager em) {
+                DebtRepository debts, jakarta.persistence.EntityManager em,
+                @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.taxes.Taxes taxes) {
     this.em = em;
+    this.taxes = taxes;
     this.realEstates = realEstates;
     this.realEstateService = realEstateService;
     this.others = others;
@@ -136,6 +144,8 @@ public class Assets {
     for (Debt debt : owed) {
       add(sums, currencyOf(debt.getCurrency()), 2, Schedule.balance(debt, today).negate());
     }
+    com.rondinella.moneymanageapi.taxes.TaxRules.Ledger ledger = taxes.ledger(today);
+    add(sums, EURO, 2, ledger.owedOn(today).negate());
     List<Total> totals = new ArrayList<>();
     totals.add(total(EURO, sums.get(EURO)));
     sums.forEach((currency, s) -> {
@@ -146,7 +156,7 @@ public class Assets {
     return new Answer(EURO, today, estates,
         owned.stream().map(a -> view(a, byId, credits, today)).toList(),
         owed.stream().map(d -> view(d, today)).toList(),
-        totals);
+        totals, ledger.liabilities());
   }
 
   @Transactional

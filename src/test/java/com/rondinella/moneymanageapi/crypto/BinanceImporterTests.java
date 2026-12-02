@@ -128,4 +128,27 @@ public class BinanceImporterTests {
     // the cost of the USDC at Binance (deposited at 0.9: 45, plus the Earn interest at 0.9), not the 46 of the statement
     assertTrue(usdc.cost().compareTo(new BigDecimal("46.00")) < 0, usdc.toString());
   }
+
+  @Test
+  void coinsSpentWithBorrowedMoneyKeepTheirCost() {
+    // 100 USDC owned at 0.9; 1,000 USDC borrowed on margin and spent on AAA; AAA sold for 1,100 USDC; 1,000.50 repaid
+    String ledger = String.join("\n",
+        "\"User ID\",\"Time\",\"Account\",\"Operation\",\"Coin\",\"Change\",\"Remark\"",
+        "\"1\",\"2026-02-01 10:00:00\",\"Spot\",\"Deposit\",\"USDC\",\"100\",\"\"",
+        "\"1\",\"2026-02-11 10:00:00\",\"Isolated Margin\",\"Isolated Margin Loan\",\"USDC\",\"1000\",\"\"",
+        "\"1\",\"2026-02-11 10:01:00\",\"Isolated Margin\",\"Transaction Spend\",\"USDC\",\"-1050\",\"\"",
+        "\"1\",\"2026-02-11 10:01:00\",\"Isolated Margin\",\"Transaction Buy\",\"AAA\",\"10\",\"\"",
+        "\"1\",\"2026-02-22 10:00:00\",\"Isolated Margin\",\"Transaction Sold\",\"AAA\",\"-10\",\"\"",
+        "\"1\",\"2026-02-22 10:00:00\",\"Isolated Margin\",\"Transaction Revenue\",\"USDC\",\"1100\",\"\"",
+        "\"1\",\"2026-02-22 10:01:00\",\"Isolated Margin\",\"Isolated Margin Repayment\",\"USDC\",\"-1000.50\",\"\"");
+    List<CryptoMovement> rows = new BinanceCryptoImporter().read(ledger);
+    Map<String, NavigableMap<LocalDate, BigDecimal>> prices = Map.of(
+        "USDC", new TreeMap<>(Map.of(LocalDate.of(2026, 1, 1), new BigDecimal("0.9"))));
+    CryptoPortfolio.Holding usdc = CryptoPortfolio.holdings(rows, prices, LocalDate.of(2026, 3, 1)).stream()
+        .filter(h -> h.asset().equals("USDC")).findFirst().orElseThrow();
+    // 100 + 1000 - 1050 + 1100 - 1000 - 0.50 = 149.50 USDC; never below zero, so the cost stays about 0.9 a unit
+    same("149.5", usdc.units());
+    assertTrue(usdc.cost().compareTo(new BigDecimal("150")) < 0 && usdc.cost().compareTo(new BigDecimal("120")) > 0,
+        usdc.toString());
+  }
 }
