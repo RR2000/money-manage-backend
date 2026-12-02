@@ -1,0 +1,146 @@
+package com.rondinella.moneymanageapi.banktransactions;
+
+import com.rondinella.moneymanageapi.categories.Categorizer;
+import com.rondinella.moneymanageapi.common.ApiError;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
+
+import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
+import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Map;
+
+/**
+ * A Revolut statement merged into an account that is there ({@link RevolutMerge}): a dry run says what is already in
+ * the account, what is missing and what cannot be told; the real run adds only the missing rows. A movement that is
+ * there is never changed or deleted. After the rows are added the balances of the account are worked out again from
+ * its balance of today (unchanged), which also finds the transfers again and rebuilds the derived savings accounts.
+ */
+@Service
+public class RevolutMergeImport {
+
+  public static final int MAX_LISTED = 200;
+
+  public record RowView(int line, LocalDate day, String description, BigDecimal amount, String currency) {
+  }
+
+  /**
+   * What the statement has: {@code rows} read, {@code matched} already in the account, {@code fresh} missing (added
+   * when not a dry run), {@code ambiguous} left out for a look by hand, {@code skipped} not counted (by reason); the
+   * missing ones' first and last day and totals in and out; the lists (at most {@link #MAX_LISTED} each).
+   */
+  public record Result(boolean dryRun, String account, String product, Map<String, Integer> products, int rows,
+                       int matched, int fresh, int ambiguous,
+                       Map<String, Integer> skipped, LocalDate firstFresh, LocalDate lastFresh, BigDecimal freshIn,
+                       BigDecimal freshOut, List<RowView> freshRows, List<RowView> ambiguousRows, int added) {
+  }
+
+  private final BankTransactionRepository transactions;
+  private final BankTransactionService transactionService;
+  private final Categorizer categorizer;
+
+  public RevolutMergeImport(BankTransactionRepository transactions, BankTransactionService transactionService,
+                            Categorizer categorizer) {
+    this.transactions = transactions;
+    this.transactionService = transactionService;
+    this.categorizer = categorizer;
+  }
+
+  /**
+   * Into the account {@code accountId} (one that is there), or into a new account named {@code newAccount} (e.g. a
+   * pocket the bank does not share: its balance of today is then the one of the last row of the file).
+   */
+  @Transactional
+  public Result merge(MultipartFile file, String accountId, String newAccount, String product, boolean dryRun) {
+    List<String> accounts = transactions.findDistinctAccounts();
+    String account;
+    boolean creating = accountId == null || accountId.isBlank();
+    if (creating) {
+      account = newAccount == null ? "" : newAccount.strip();
+      if (account.isEmpty() || account.length() > 100) {
+        throw new ApiError(HttpStatus.BAD_REQUEST, "ACCOUNT_NAME", "ACCOUNT_NAME");
+      }
+      if (accounts.stream().anyMatch(a -> a.equalsIgnoreCase(account))) {
+        throw new ApiError(HttpStatus.CONFLICT, "ACCOUNT_EXISTS", "ACCOUNT_EXISTS");
+      }
+    } else {
+      account = accounts.stream().filter(a -> AccountPages.idOf(a).equals(accountId)).findFirst()
+          .orElseThrow(() -> new ApiError(HttpStatus.BAD_REQUEST, "ACCOUNT_NOT_FOUND", "ACCOUNT_NOT_FOUND"));
+    }
+    List<RevolutMerge.Row> rows;
+    try {
+      rows = RevolutMerge.parse(new String(file.getBytes(), StandardCharsets.UTF_8));
+    } catch (Exception e) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, "FILE_UNREADABLE", "Cannot read the Revolut statement: " + e.getMessage(),
+          Map.of("bank", "Revolut"), e);
+    }
+    // the products of the file (sections of a statement), and the one merged: the one asked, else the current account
+    Map<String, Integer> products = new java.util.TreeMap<>();
+    rows.forEach(r -> products.merge(r.product(), 1, Integer::sum));
+    String wanted = product != null && !product.isBlank() ? product.strip()
+        : products.containsKey("Current") ? "Current"
+        : products.keySet().stream().filter(p -> p.startsWith("Personal Account (EUR")).findFirst()
+            .orElse(products.isEmpty() ? "Current" : products.keySet().iterator().next());
+    List<BankTransaction> there = creating ? List.of() : transactions.findTransactionByAccountOrderByDatetimeDescIdDesc(account);
+    List<RevolutMerge.Existing> existing = there.stream()
+        .filter(t -> t.getSource() != BankTransaction.Source.DERIVED && t.getDatetime() != null && t.getAmount() != null)
+        .map(t -> new RevolutMerge.Existing(t.getId(), t.getDatetime().toLocalDateTime(), t.getDescription(),
+            t.getAmount(), t.getCurrency()))
+        .toList();
+    RevolutMerge.Plan plan = RevolutMerge.plan(rows, existing, wanted);
+
+    List<RevolutMerge.Row> fresh = plan.fresh().stream().sorted(Comparator.comparing(RevolutMerge::dayOf)).toList();
+    BigDecimal in = BigDecimal.ZERO;
+    BigDecimal out = BigDecimal.ZERO;
+    for (RevolutMerge.Row r : fresh) {
+      if (r.amount().signum() > 0) {
+        in = in.add(r.amount());
+      } else {
+        out = out.add(r.amount().negate());
+      }
+    }
+    int added = 0;
+    if (!dryRun && !fresh.isEmpty()) {
+      // today's balance of the account stays as it is: the rows added are worked into the balances before it; a new
+      // account takes the balance of the last row of its product in the file
+      BigDecimal today = !there.isEmpty() ? there.getFirst().getCumulativeAmount()
+          : rows.stream().filter(r -> r.product().equalsIgnoreCase(wanted) && r.balance() != null)
+              .max(Comparator.comparing(RevolutMerge::dayOf).thenComparing(RevolutMerge.Row::line))
+              .map(RevolutMerge.Row::balance).orElse(null);
+      List<BankTransaction> news = new ArrayList<>();
+      for (RevolutMerge.Row r : fresh) {
+        BankTransaction t = new BankTransaction();
+        t.setAccount(account);
+        t.setDatetime(Timestamp.valueOf(RevolutMerge.dayOf(r)));
+        t.setDescription(r.description());
+        t.setAmount(r.amount());
+        t.setFee(r.fee());
+        t.setCurrency(r.currency());
+        t.setSource(BankTransaction.Source.FILE);
+        news.add(t);
+      }
+      categorizer.categorize(news);
+      transactions.saveAllAndFlush(news);
+      added = news.size();
+      if (today != null) {
+        transactionService.computeCumulativeAmount(account, today);
+      }
+    }
+    return new Result(dryRun, account, wanted, products, rows.size(), plan.matched().size(), fresh.size(),
+        plan.ambiguous().size(),
+        plan.skipped(), fresh.isEmpty() ? null : RevolutMerge.dayOf(fresh.getFirst()).toLocalDate(),
+        fresh.isEmpty() ? null : RevolutMerge.dayOf(fresh.getLast()).toLocalDate(), in, out, views(fresh),
+        views(plan.ambiguous()), added);
+  }
+
+  private static List<RowView> views(List<RevolutMerge.Row> rows) {
+    return rows.stream().limit(MAX_LISTED).map(r -> new RowView(r.line(), RevolutMerge.dayOf(r).toLocalDate(),
+        r.description(), r.amount(), r.currency())).toList();
+  }
+}

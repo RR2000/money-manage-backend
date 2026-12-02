@@ -37,5 +37,7 @@ public class TransferRule {
   TransferDetector.Match match;
   @Enumerated(EnumType.STRING)
   Kind kind;
+  /** the rule counts for movements from this day on; null: always */
+  java.time.LocalDate validFrom;
   Instant createdAt;
 }

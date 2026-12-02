@@ -36,10 +36,13 @@ public class Transfers {
 
   public static final int MAX_RULES = 200;
 
-  public record RuleView(long id, String pattern, TransferDetector.Match match, TransferRule.Kind kind) {
+  public record RuleView(long id, String pattern, TransferDetector.Match match, TransferRule.Kind kind,
+                         java.time.LocalDate validFrom) {
   }
 
-  public record RuleRequest(String pattern, TransferDetector.Match match, TransferRule.Kind kind) {
+  /** {@code validFrom}: optional, the rule counts for movements from that day on */
+  public record RuleRequest(String pattern, TransferDetector.Match match, TransferRule.Kind kind,
+                            java.time.LocalDate validFrom) {
   }
 
   /** how many movements are transfers, by kind and by reason; the names recognised as the user's; his rules */
@@ -99,7 +102,7 @@ public class Transfers {
     List<TransferRule> all = rules.findAll();
     TransferDetector.Result result = TransferDetector.detect(input, all.stream()
         .map(r -> new TransferDetector.Rule(r.getPattern(), r.getMatch(),
-            r.getKind() == TransferRule.Kind.NONE ? null : TransferKind.valueOf(r.getKind().name())))
+            r.getKind() == TransferRule.Kind.NONE ? null : TransferKind.valueOf(r.getKind().name()), r.getValidFrom()))
         .toList());
     long own = 0;
     long investment = 0;
@@ -140,7 +143,7 @@ public class Transfers {
 
   private static List<RuleView> views(List<TransferRule> all) {
     return all.stream().sorted(Comparator.comparing(TransferRule::getId))
-        .map(r -> new RuleView(r.getId(), r.getPattern(), r.getMatch(), r.getKind())).toList();
+        .map(r -> new RuleView(r.getId(), r.getPattern(), r.getMatch(), r.getKind(), r.getValidFrom())).toList();
   }
 
   @Transactional
@@ -153,7 +156,8 @@ public class Transfers {
       throw Checks.bad("PATTERN_INVALID");
     }
     boolean taken = rules.findAll().stream()
-        .anyMatch(r -> r.getMatch() == request.match() && TransferDetector.normalize(r.getPattern()).equals(pattern));
+        .anyMatch(r -> r.getMatch() == request.match() && TransferDetector.normalize(r.getPattern()).equals(pattern)
+            && java.util.Objects.equals(r.getValidFrom(), request.validFrom()));
     if (taken) {
       throw new ApiError(HttpStatus.CONFLICT, "TRANSFER_RULE_EXISTS", "TRANSFER_RULE_EXISTS");
     }
@@ -164,6 +168,7 @@ public class Transfers {
     rule.setPattern(pattern);
     rule.setMatch(request.match());
     rule.setKind(request.kind());
+    rule.setValidFrom(request.validFrom());
     rule.setCreatedAt(Instant.now());
     rules.saveAndFlush(rule);
     return detect();
