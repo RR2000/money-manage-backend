@@ -8,6 +8,7 @@ import com.rondinella.moneymanageapi.common.ApiError;
 import com.rondinella.moneymanageapi.common.Utils;
 import org.apache.poi.ss.usermodel.*;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -34,13 +35,16 @@ public class BankTransactionService {
   final BankTransactionRepository bankTransactionRepository;
   final DailyBalanceRepository dailyBalanceRepository;
   final Categorizer categorizer;
+  final ApplicationEventPublisher events;
   BankTransactionMapper bankTransactionMapper = BankTransactionMapper.INSTANCE;
 
   public BankTransactionService(BankTransactionRepository bankTransactionRepository,
-                                DailyBalanceRepository dailyBalanceRepository, Categorizer categorizer) {
+                                DailyBalanceRepository dailyBalanceRepository, Categorizer categorizer,
+                                ApplicationEventPublisher events) {
     this.bankTransactionRepository = bankTransactionRepository;
     this.dailyBalanceRepository = dailyBalanceRepository;
     this.categorizer = categorizer;
+    this.events = events;
   }
 
   public List<String> findAllAccounts() {
@@ -50,13 +54,15 @@ public class BankTransactionService {
   /**
    * The balance after every movement, back from today's balance, and the balance of every day (daily_balance): the
    * days of the account are written again from scratch, so a day whose movements were deleted does not keep its old
-   * balance. In one transaction.
+   * balance. In one transaction. Then {@link AccountBalancesChanged}: the derived savings accounts that read this
+   * account's transfers are rebuilt in the same transaction.
    */
   @Transactional
   public boolean computeCumulativeAmount(String account, BigDecimal todayMoney) {
     List<BankTransaction> bankTransactions = bankTransactionRepository.findTransactionByAccountOrderByDatetimeDescIdDesc(account);
     if (bankTransactions.isEmpty()) {
       dailyBalanceRepository.deleteAllOfAccount(account);
+      events.publishEvent(new AccountBalancesChanged(account));
       return false;
     }
 
@@ -82,7 +88,7 @@ public class BankTransactionService {
     dailyMap.forEach((date, balance) -> snapshots.add(new DailyBalance(account, date, balance)));
     dailyBalanceRepository.deleteAllOfAccount(account);
     dailyBalanceRepository.saveAllAndFlush(snapshots);
-
+    events.publishEvent(new AccountBalancesChanged(account));
     return true;
   }
 

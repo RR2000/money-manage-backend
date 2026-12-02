@@ -314,9 +314,13 @@ class PlansTests {
     String before = jdbc.queryForList("SELECT * FROM " + schema + ".bank_transaction ORDER BY id").toString()
         + jdbc.queryForList("SELECT * FROM " + schema + ".broker_transaction ORDER BY id");
 
+    String bankColumns = String.join(", ",
+        jdbc.queryForList("SELECT * FROM " + schema + ".bank_transaction ORDER BY id").getFirst().keySet());
+
     tenantSchemas.migrate(schema);
-    String after = jdbc.queryForList("SELECT * FROM " + schema + ".bank_transaction ORDER BY id").toString()
-        + jdbc.queryForList("SELECT * FROM " + schema + ".broker_transaction ORDER BY id");
+    // the columns there before keep their values (later migrations may add columns of their own)
+    String after = jdbc.queryForList("SELECT " + bankColumns + " FROM " + schema + ".bank_transaction ORDER BY id")
+        .toString() + jdbc.queryForList("SELECT * FROM " + schema + ".broker_transaction ORDER BY id");
     assertEquals(before, after);
     for (String table : new String[]{"plan", "plan_version", "plan_event", "plan_snapshot"}) {
       assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + schema + "." + table, Integer.class));
