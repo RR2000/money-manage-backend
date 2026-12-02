@@ -144,14 +144,32 @@ public class FxRates {
       return 0;
     }
     Map<String, NavigableMap<LocalDate, BigDecimal>> rates = parse(unzip(zip));
+    // the whole history is about 270,000 rows: in batches, the days already there left as they are
+    java.util.List<Object[]> batch = new java.util.ArrayList<>();
     int stored = 0;
     for (Map.Entry<String, NavigableMap<LocalDate, BigDecimal>> c : rates.entrySet()) {
       for (Map.Entry<LocalDate, BigDecimal> d : c.getValue().entrySet()) {
-        stored += jdbc.update("INSERT INTO public.fx_rate (currency, day, per_eur) VALUES (?, ?, ?) "
-            + "ON CONFLICT (currency, day) DO NOTHING", c.getKey(), Date.valueOf(d.getKey()), d.getValue());
+        batch.add(new Object[] {c.getKey(), Date.valueOf(d.getKey()), d.getValue()});
+        if (batch.size() == 1000) {
+          stored += insert(batch);
+          batch.clear();
+        }
       }
     }
+    stored += insert(batch);
     return stored;
+  }
+
+  private int insert(java.util.List<Object[]> rows) {
+    if (rows.isEmpty()) {
+      return 0;
+    }
+    int n = 0;
+    for (int r : jdbc.batchUpdate("INSERT INTO public.fx_rate (currency, day, per_eur) VALUES (?, ?, ?) "
+        + "ON CONFLICT (currency, day) DO NOTHING", rows)) {
+      n += Math.max(r, 0);
+    }
+    return n;
   }
 
   static String unzip(byte[] zip) {

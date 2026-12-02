@@ -55,7 +55,7 @@ public class Assets {
   /** a credit that follows the movements: its texts, and what was given and repaid by today */
   public record OtherAssetView(Long id, String name, String kind, BigDecimal value, String currency, LocalDate valuedOn,
                                Long followsDebtId, String givenText, String repaidText, BigDecimal given,
-                               BigDecimal repaid) {
+                               BigDecimal repaid, BigDecimal interestCovered) {
   }
 
   /**
@@ -208,15 +208,24 @@ public class Assets {
     String repaid = request.repaidText() == null ? null : request.repaidText().strip();
     if (given != null && !given.isEmpty()) {
       // a credit that follows the movements of the money given and repaid: its value comes from them
-      if (!"RECEIVABLE".equals(request.kind()) || request.followsDebtId() != null) {
+      if (!"RECEIVABLE".equals(request.kind())) {
         throw Checks.bad("FOLLOWS_KIND");
+      }
+      // with a debt too: what comes back pays its plan, only the principal lowers the credit
+      Long plan = null;
+      if (request.followsDebtId() != null) {
+        Debt debt = debts.findById(request.followsDebtId()).orElseThrow(() -> Checks.bad("FOLLOWS_DEBT"));
+        if (!Schedule.planned(debt)) {
+          throw Checks.bad("FOLLOWS_DEBT");
+        }
+        plan = debt.getId();
       }
       if (given.length() > 500 || (repaid != null && repaid.length() > 500)
           || CreditMovements.texts(given).stream().anyMatch(t -> t.length() < 3)
           || CreditMovements.texts(repaid).stream().anyMatch(t -> t.length() < 3)) {
         throw Checks.bad("FOLLOWS_TEXT");
       }
-      asset.setFollowsDebtId(null);
+      asset.setFollowsDebtId(plan);
       asset.setGivenText(given);
       asset.setRepaidText(repaid == null || repaid.isEmpty() ? null : repaid);
       asset.setEstimatedValue(BigDecimal.ZERO);
@@ -379,11 +388,11 @@ public class Assets {
     if (CreditMovements.follows(a)) {
       CreditMovements.Sums s = CreditMovements.on(credits.get(a.getId()), today);
       return new OtherAssetView(a.getId(), a.getName(), a.getKind(), s.left().max(BigDecimal.ZERO), a.getCurrency(), null,
-          null, a.getGivenText(), a.getRepaidText(), s.given(), s.repaid());
+          a.getFollowsDebtId(), a.getGivenText(), a.getRepaidText(), s.given(), s.repaid(), s.interest());
     }
     BigDecimal value = a.getFollowsDebtId() != null ? Schedule.valueOn(a, debts, today) : a.getEstimatedValue();
     return new OtherAssetView(a.getId(), a.getName(), a.getKind(), value, a.getCurrency(), a.getValuedOn(),
-        a.getFollowsDebtId(), null, null, null, null);
+        a.getFollowsDebtId(), null, null, null, null, null);
   }
 
   /** the credits that follow the movements: their sums by day (read from the movements once) */
@@ -395,7 +404,7 @@ public class Assets {
     }
     return CreditMovements.of(all, em.createQuery("SELECT t FROM BankTransaction t WHERE t.source <> "
         + "com.rondinella.moneymanageapi.banktransactions.BankTransaction.Source.DERIVED",
-        com.rondinella.moneymanageapi.banktransactions.BankTransaction.class).getResultList());
+        com.rondinella.moneymanageapi.banktransactions.BankTransaction.class).getResultList(), debtsById());
   }
 
   private static DebtView view(Debt d, LocalDate today) {

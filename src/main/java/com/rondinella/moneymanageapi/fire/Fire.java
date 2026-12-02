@@ -259,8 +259,12 @@ public class Fire {
     if (!Boolean.FALSE.equals(s.includeDebts())) {
       investable = investable.add(now.debts());
     }
-    BigDecimal actualSaving = now.cash().subtract(yearAgo.cash()).add(p.performance().netInLastYear())
-        .divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
+    // saved in the last year: the change of cash, plus the money put into investments, plus the change of what is owed
+    // to the user (credits, money lent) less the change of what the user owes (debts): money borrowed and lent on is 0
+    BigDecimal credits = liquidOthers.subtract(assets.liquidOthers(yearAgo.date()));
+    BigDecimal owed = now.debts().subtract(yearAgo.debts());
+    BigDecimal actualSaving = now.cash().subtract(yearAgo.cash()).add(p.performance().netInLastYear()).add(credits)
+        .add(owed).divide(BigDecimal.valueOf(12), 2, RoundingMode.HALF_UP);
     return new Facts(months, fixedYearly, variableYearly, fixedYearly.add(variableYearly), spend, check, investments,
         now.cash(), now.realEstate(), now.otherAssets(), now.debts(), investable.max(BigDecimal.ZERO),
         p.totals().gainShare(), actualSaving, p.performance().xirr(), p.performance().realXirr(), inflation.info(),
