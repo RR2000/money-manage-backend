@@ -48,9 +48,12 @@ public class NetWorth {
   /** days of the change shown next to today's net worth */
   static final int CHANGE_DAYS = 30;
 
-  /** The parts of the net worth on one day; debts are negative. */
+  /**
+   * The parts of the net worth on one day; debts are negative. {@code realTotal}: the total in euro of today (the
+   * real Italian inflation from that month to the newest one, see Inflation).
+   */
   public record Point(LocalDate date, BigDecimal cash, BigDecimal investments, BigDecimal realEstate,
-                      BigDecimal otherAssets, BigDecimal debts, BigDecimal total) {
+                      BigDecimal otherAssets, BigDecimal debts, BigDecimal total, BigDecimal realTotal) {
   }
 
   /** What is not in the total because it is not in euro: how many of each, and their currencies. */
@@ -77,10 +80,13 @@ public class NetWorth {
   private final RealEstateRepository realEstates;
   private final OtherAssetRepository otherAssets;
   private final DebtRepository debts;
+  private final com.rondinella.moneymanageapi.inflation.Inflation inflation;
 
   public NetWorth(DailyBalanceRepository dailyBalances, BankTransactionRepository transactions,
                   BrokerTransactionRepository brokerTransactions, BrokerTransactionService broker,
-                  RealEstateRepository realEstates, OtherAssetRepository otherAssets, DebtRepository debts) {
+                  RealEstateRepository realEstates, OtherAssetRepository otherAssets, DebtRepository debts,
+                  com.rondinella.moneymanageapi.inflation.Inflation inflation) {
+    this.inflation = inflation;
     this.dailyBalances = dailyBalances;
     this.transactions = transactions;
     this.brokerTransactions = brokerTransactions;
@@ -168,9 +174,9 @@ public class NetWorth {
 
     List<Point> points = new ArrayList<>();
     for (LocalDate day : days(start, today)) {
-      points.add(point(day, cash, worth, owned));
+      points.add(real(point(day, cash, worth, owned), today));
     }
-    return new Answer(CURRENCY, start, points.getLast(), point(before, cash, worth, owned), points, accounts,
+    return new Answer(CURRENCY, start, points.getLast(), real(point(before, cash, worth, owned), today), points, accounts,
         estates.size(), others.size(), owed.size(), instruments,
         new Excluded(excludedAccounts, excludedEstates, excludedOthers, excludedDebts, List.copyOf(otherCurrencies)));
   }
@@ -189,6 +195,13 @@ public class NetWorth {
       days.add(today);
     }
     return days;
+  }
+
+  /** the point with its total in euro of {@code today}'s month */
+  private Point real(Point p, LocalDate today) {
+    double factor = inflation.factor(java.time.YearMonth.from(p.date()), java.time.YearMonth.from(today));
+    return new Point(p.date(), p.cash(), p.investments(), p.realEstate(), p.otherAssets(), p.debts(), p.total(),
+        p.total().multiply(BigDecimal.valueOf(factor)).setScale(2, java.math.RoundingMode.HALF_UP));
   }
 
   private static Point point(LocalDate day, List<NavigableMap<LocalDate, BigDecimal>> cash,
@@ -219,8 +232,8 @@ public class NetWorth {
     for (Debt debt : owned.debts()) {
       debts = debts.subtract(debt.getBalance());
     }
-    return new Point(day, money, investments, property, things, debts,
-        money.add(investments).add(property).add(things).add(debts));
+    BigDecimal total = money.add(investments).add(property).add(things).add(debts);
+    return new Point(day, money, investments, property, things, debts, total, total);
   }
 
   /**

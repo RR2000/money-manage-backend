@@ -1,5 +1,7 @@
 package com.rondinella.moneymanageapi.investments;
 
+import com.rondinella.moneymanageapi.inflation.Inflation;
+
 import com.rondinella.moneymanageapi.brokertransactions.BrokerTransaction;
 import com.rondinella.moneymanageapi.brokertransactions.BrokerTransactionRepository;
 import com.rondinella.moneymanageapi.networth.NetWorth;
@@ -72,9 +74,11 @@ public class Portfolio {
    * {@code xirr}: money-weighted, a year; {@code simple}: (value + sold - bought) / bought; {@code twr}:
    * time-weighted, the whole period, and {@code twrYearly} the same a year. {@code days}: from the first purchase.
    * {@code netInLastYear}: purchases with their fees minus sales net of them, in the 12 months up to today.
+   * {@code inflation}: the real Italian inflation a year over the same period (Inflation, null without data);
+   * {@code realXirr}: the XIRR above it, (1 + xirr) / (1 + inflation) - 1.
    */
   public record Performance(LocalDate since, long days, Double xirr, BigDecimal simpleGain, Double simple, Double twr,
-                            Double twrYearly, BigDecimal netInLastYear) {
+                            Double twrYearly, BigDecimal netInLastYear, Double inflation, Double realXirr) {
   }
 
   /** One ISIN against its target: percent of the portfolio now and wanted; {@code gap} > 0: buy about that much. */
@@ -130,8 +134,11 @@ public class Portfolio {
   private final StockPrices prices;
   private final AllocationTargetRepository targets;
 
+  private final Inflation inflation;
+
   public Portfolio(BrokerTransactionRepository transactions, Instruments instruments, StockPrices prices,
-                   AllocationTargetRepository targets) {
+                   AllocationTargetRepository targets, Inflation inflation) {
+    this.inflation = inflation;
     this.transactions = transactions;
     this.instruments = instruments;
     this.prices = prices;
@@ -287,7 +294,7 @@ public class Portfolio {
     List<Returns.Flow> flows = new ArrayList<>();
     books.values().forEach(b -> flows.addAll(b.flows));
     if (flows.isEmpty()) {
-      return new Performance(null, 0, null, BigDecimal.ZERO, null, null, null, BigDecimal.ZERO.setScale(2));
+      return new Performance(null, 0, null, BigDecimal.ZERO, null, null, null, BigDecimal.ZERO.setScale(2), null, null);
     }
     LocalDate since = flows.stream().map(Returns.Flow::date).min(LocalDate::compareTo).orElseThrow();
     if (since.isAfter(today)) {
@@ -344,8 +351,11 @@ public class Portfolio {
     LocalDate yearAgo = today.minusYears(1);
     double lastYear = flows.stream().filter(f -> f.date().isAfter(yearAgo) && !f.date().isAfter(today))
         .mapToDouble(f -> -f.amount()).sum();
-    return new Performance(since, days, Returns.xirr(withToday), simpleGain, share(simpleGain, totals.bought()), twr,
-        Returns.yearly(twr, days), money(BigDecimal.valueOf(lastYear)));
+    Double xirr = Returns.xirr(withToday);
+    Double prices = since == null ? null : inflation.yearlySince(java.time.YearMonth.from(since));
+    Double real = xirr == null || prices == null || !Double.isFinite(xirr) ? null : (1 + xirr) / (1 + prices) - 1;
+    return new Performance(since, days, xirr, simpleGain, share(simpleGain, totals.bought()), twr,
+        Returns.yearly(twr, days), money(BigDecimal.valueOf(lastYear)), prices, real);
   }
 
   private Allocation allocation(List<Position> positions, Map<String, Book> books, Map<String, Instruments.View> views,
