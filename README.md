@@ -194,6 +194,17 @@ and tick "sample data", or leave it empty and upload your own files. Every accou
   out), `amount` = median of the last 6 payments. Only euro in the totals: other currencies are in `otherCurrencies`,
   never converted. The sample data come with seven categories and their rules (four fixed, with a monthly, a
   two-monthly and a yearly cost); real accounts start with none.
+- **Planned expenses** (a car, a roof, a boiler: a cost that comes back every N years): `GET|POST /api/planned-expenses`,
+  `PUT|DELETE /api/planned-expenses/{id}` with `{"name","amount","referenceMonth":"2021-05","everyYears","nextDue":
+  "2033-05"}` (euro at the prices of the reference month, which is not in the future; N from 1 to 100). The amount is
+  indexed with the real Italian inflation: amount x P(month) / P(reference month), P the HICP index for the months it
+  has and, after its last month, that index growing at the default inflation (the 10-year average, 2% without data).
+  `dueMonth` is `nextDue`, or N years later as many times as needed once it has passed. Every item gives `amountToday`
+  (euro of today), `amountAtDue` (euro of the due month), `monthlySetAside` = amountAtDue / (N x 12) and `yearly` =
+  amountToday / N; the list gives their totals, the rate used and the last month of the index. FIRE counts the yearly
+  total as a separate part of the expenses (`plannedYearly`), also after financial independence; nothing is added to the
+  movement-based numbers. Codes: `NAME_REQUIRED`, `NAME_TOO_LONG`, `AMOUNT_REQUIRED`, `AMOUNT_RANGE`,
+  `PLANNED_REFERENCE`, `DATE_IN_FUTURE`, `PLANNED_EVERY_YEARS`, `PLANNED_NEXT_DUE`, `DATE_RANGE`, `TOO_MANY` (500).
 - **Plan**: where the investments are going, in place of a spreadsheet. `GET /api/plans` lists the plans (the one saved
   last first, each with planned against real) and the inputs from money: the value of the investments today, the money
   put in (`invested`, the cost of what is held: the base of the taxes), the monthly payment (purchases with their fees
