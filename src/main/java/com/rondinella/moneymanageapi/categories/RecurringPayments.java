@@ -32,7 +32,7 @@ import java.util.stream.Collectors;
  * costs page, and turning a suggestion or a single movement into a fixed cost (a fixed category with a rule).
  * <ul>
  *   <li>Looked at: money out of the last {@link #MONTHS} months, not internal transfers, not rebuilt rows, not already
- *   in a fixed category, not ignored.</li>
+ *   in a fixed category or matched by the rule of one, not ignored.</li>
  *   <li>Grouped by account, currency and {@link #key}: the description without numbers, punctuation, month names and
  *   a few filler words, its first {@link #KEY_WORDS} words.</li>
  *   <li>A group is a recurring payment when its dates have a cadence ({@link FixedCosts#cadence}: monthly, every two
@@ -93,6 +93,8 @@ public class RecurringPayments {
   public List<Suggestion> suggestions(LocalDate today) {
     Set<Long> fixed = categories.findAll().stream().filter(Category::isFixed).map(Category::getId)
         .collect(Collectors.toSet());
+    // a payment one of these rules matches is a fixed cost already, even when it kept another category (by hand)
+    List<CategoryRule> fixedRules = rules.findAll().stream().filter(r -> fixed.contains(r.getCategoryId())).toList();
     Set<String> ignored = new HashSet<>();
     for (Object[] row : em.createQuery("SELECT i.key, i.account FROM FixedCostIgnored i", Object[].class)
         .getResultList()) {
@@ -103,7 +105,8 @@ public class RecurringPayments {
         .setParameter("from", Timestamp.valueOf(today.minusMonths(MONTHS).atStartOfDay())).getResultList();
     List<Payment> payments = new ArrayList<>();
     for (BankTransaction t : rows) {
-      if (t.getSource() == BankTransaction.Source.DERIVED || (t.getCategoryId() != null && fixed.contains(t.getCategoryId()))) {
+      if (t.getSource() == BankTransaction.Source.DERIVED || (t.getCategoryId() != null && fixed.contains(t.getCategoryId()))
+          || Rules.first(fixedRules, t) != null) {
         continue;
       }
       String key = key(t.getDescription());
@@ -331,13 +334,17 @@ public class RecurringPayments {
     rule.setAccount(account);
     rule.setCadence(request.cadence() == null ? null : request.cadence().name());
     rules.saveAndFlush(rule);
-    // the movements this rule matches that have no category yet get it (the ones with a category keep theirs)
-    List<BankTransaction> rows = em.createQuery("SELECT t FROM BankTransaction t WHERE t.categoryId IS NULL "
-        + "AND t.internalTransfer = false AND t.source <> :derived", BankTransaction.class)
+    // the movements where this rule is the first that matches (the most precise, as "apply the rules" decides) get
+    // its category, also when an older, less precise rule had given them another one; a category chosen by hand stays
+    List<CategoryRule> ordered = Rules.ordered(rules.findAll());
+    List<BankTransaction> rows = em.createQuery("SELECT t FROM BankTransaction t WHERE (t.categorySource IS NULL "
+        + "OR t.categorySource <> :manual) AND t.internalTransfer = false AND t.source <> :derived", BankTransaction.class)
+        .setParameter("manual", BankTransaction.CategorySource.MANUAL)
         .setParameter("derived", BankTransaction.Source.DERIVED).getResultList();
     int categorized = 0;
     for (BankTransaction t : rows) {
-      if (Rules.matches(rule, t.getAccount(), t.getDescription(), t.getAmount())) {
+      CategoryRule first = Rules.first(ordered, t);
+      if (first != null && first.getId().equals(rule.getId()) && !category.getId().equals(t.getCategoryId())) {
         t.setCategoryId(category.getId());
         t.setCategorySource(BankTransaction.CategorySource.RULE);
         categorized++;

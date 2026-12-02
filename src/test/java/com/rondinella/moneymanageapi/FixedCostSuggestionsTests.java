@@ -55,6 +55,7 @@ class FixedCostSuggestionsTests {
     var req = switch (method) {
       case "GET" -> get(path);
       case "POST" -> post(path);
+      case "PUT" -> put(path);
       default -> delete(path);
     };
     req.header("Authorization", auth);
@@ -126,5 +127,42 @@ class FixedCostSuggestionsTests {
     call(auth, "POST", "/api/fixed-costs/accept", "{\"name\":\"A\",\"pattern\":\"abc\",\"accountId\":\"nope\"}", 400);
     call(auth, "POST", "/api/fixed-costs/accept", "{\"name\":\"A\",\"pattern\":\"abc\",\"cadence\":\"UNKNOWN\"}", 400);
     call(auth, "POST", "/api/fixed-costs/suggestions/ignore", "{\"key\":\"\",\"accountId\":\"x\"}", 400);
+  }
+
+  @Test
+  void addingTakesThePaymentsFromALessPreciseRuleButNeverAChoiceByHand() throws Exception {
+    String auth = register();
+    LocalDate today = LocalDate.now(AccountPages.ZONE);
+    long bills = call(auth, "POST", "/api/categories", "{\"name\":\"Varie\"}", 201).get("id").asLong();
+    long other = call(auth, "POST", "/api/categories", "{\"name\":\"Altro\"}", 201).get("id").asLong();
+    call(auth, "POST", "/api/categories/rules", "{\"categoryId\":" + bills + ",\"pattern\":\"canone\"}", 201);
+    StringBuilder rows = new StringBuilder("[");
+    for (int m = 1; m <= 6; m++) {
+      rows.append(row(today.minusMonths(m).withDayOfMonth(10), "Canone FIBRA casa " + (100 + m), "-29.90"))
+          .append(m < 6 ? "," : "]");
+    }
+    movements.add(auth, rows.toString());
+    // one of them given another category by hand
+    JsonNode items = call(auth, "POST", "/api/money-accounts/" + AccountPages.idOf("Conto") + "/movements", "{}", 200)
+        .get("items");
+    long byHand = items.get(0).get("id").asLong();
+    call(auth, "PUT", "/api/movements/" + byHand + "/category", "{\"categoryId\":" + other + "}", 200);
+
+    // in a category that is not fixed: still a suggestion
+    JsonNode s = call(auth, "GET", "/api/fixed-costs/suggestions", null, 200);
+    assertEquals(1, s.size(), s.toString());
+    JsonNode accepted = call(auth, "POST", "/api/fixed-costs/accept", "{\"name\":\"Internet\",\"pattern\":\""
+        + s.get(0).get("pattern").asString() + "\"}", 201);
+    assertEquals(5, accepted.get("categorized").asInt(), "the five the rule \"canone\" had, not the one by hand");
+    // gone from the suggestions, the one by hand too: the rule of a fixed category covers it
+    assertEquals(0, call(auth, "GET", "/api/fixed-costs/suggestions", null, 200).size());
+    boolean kept = false;
+    for (JsonNode m : call(auth, "POST", "/api/money-accounts/movements", "{}", 200).get("items")) {
+      if (m.get("id").asLong() == byHand) {
+        kept = true;
+        assertEquals("Altro", m.get("category").asString());
+      }
+    }
+    assertTrue(kept);
   }
 }
