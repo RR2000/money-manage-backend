@@ -29,4 +29,8 @@ public class Debt {
   private BigDecimal annualRate;
   private BigDecimal monthlyPayment;
   private LocalDate endDate;
+  /** the amortisation plan (all or none, see {@link Schedule}): borrowed, day of the first instalment, instalments */
+  private BigDecimal principal;
+  private LocalDate firstPayment;
+  private Integer payments;
 }
