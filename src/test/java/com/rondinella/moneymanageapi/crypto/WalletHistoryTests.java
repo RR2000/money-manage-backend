@@ -1,0 +1,191 @@
+package com.rondinella.moneymanageapi.crypto;
+
+import org.junit.jupiter.api.Test;
+import tools.jackson.databind.json.JsonMapper;
+
+import java.math.BigDecimal;
+import java.math.BigInteger;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** The wallets' history without the network: made-up indexer answers, made-up addresses and tokens. */
+class WalletHistoryTests {
+
+  private static final JsonMapper JSON = JsonMapper.builder().build();
+  private static final String WALLET = "0x00000000000000000000000000000000000000aa";
+  private static final String PAIR = "0x00000000000000000000000000000000000000bb";
+  private static final String GOOD = "0x00000000000000000000000000000000000000c1";
+  private static final String AIRDROP = "0x00000000000000000000000000000000000000c2";
+  private static final String HASH1 = "0x" + "1".repeat(64);
+  private static final String HASH2 = "0x" + "2".repeat(64);
+  private static final String HASH3 = "0x" + "3".repeat(64);
+
+  private static CryptoWalletTransfer t(String hash, String contract, String direction, long raw, Long feeWei, Instant at) {
+    CryptoWalletTransfer x = new CryptoWalletTransfer();
+    x.setWalletId(1L);
+    x.setHash(hash);
+    x.setContract(contract);
+    x.setDirection(direction);
+    x.setRaw(BigInteger.valueOf(raw));
+    x.setFeeWei(feeWei == null ? null : BigInteger.valueOf(feeWei));
+    x.setAt(at);
+    x.setRef(hash + ":" + contract + ":" + direction);
+    return x;
+  }
+
+  @Test
+  void anIndexerAnswerBecomesTransfersWithTheGasOfWhatTheWalletSent() throws Exception {
+    String body = """
+        {"jsonrpc":"2.0","id":1,"result":{"pageKey":"abc_1","transfers":[
+         {"category":"external","hash":"%s","blockNum":"0x6fad99","blockTimeStamp":1620730828,"from":"%s","to":"%s",
+          "value":"0xde0b6b3a7640000","gasUsed":"0x5208","gasPrice":"0x12a05f200","traceIndex":0,"asset":"BNB"},
+         {"category":"20","hash":"%s","blockNum":"0x6fad9a","blockTimeStamp":1620730831,"from":"%s","to":"%s",
+          "value":"0x00000000000000000000000000000000000000000000001f7f8cc184a4f80000","contractAddress":"%s",
+          "logIndex":7,"asset":"GOOD","name":"Good Token"},
+         {"category":"721","hash":"%s","blockNum":"0x1","blockTimeStamp":1,"from":"%s","to":"%s","value":"0x1"}]}}
+        """.formatted(HASH1, WALLET, PAIR, HASH2, WALLET, PAIR, GOOD.toUpperCase().replace("0X", "0x"), HASH3, WALLET, PAIR);
+    BscIndexer.Page page = BscIndexer.parse(BscIndexer.result(body), WALLET, true);
+    assertEquals("abc_1", page.pageKey());
+    // the NFT row is not read
+    assertEquals(2, page.transfers().size());
+    CryptoWalletTransfer bnb = page.transfers().get(0);
+    assertNull(bnb.getContract());
+    assertEquals(new BigInteger("1000000000000000000"), bnb.getRaw());
+    assertEquals(BigInteger.valueOf(21000L * 5_000_000_000L), bnb.getFeeWei(), "gas used x gas price");
+    assertEquals(PAIR, bnb.getCounterparty());
+    CryptoWalletTransfer token = page.transfers().get(1);
+    assertEquals(GOOD, token.getContract(), "kept lower case");
+    assertNull(token.getFeeWei(), "the gas is on the BNB row of the transaction only");
+    assertEquals("GOOD", page.names().get(GOOD)[0]);
+    // an error of the indexer: its kind, never the request
+    BscIndexer.IndexerException e = assertThrows(BscIndexer.IndexerException.class, () -> BscIndexer.result(
+        "{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32005,\"message\":\"daily request limit reached\"}}"));
+    assertEquals("RATE_LIMIT", e.code);
+  }
+
+  @Test
+  void spamSignsWithoutTheNetwork() {
+    assertTrue(TokenRules.spamText("CLAIM", "Visit https://bad.example to claim"));
+    assertTrue(TokenRules.spamText("$ AirDrop", null));
+    assertTrue(TokenRules.spamText("X", "go to t.me/somewhere"));
+    assertFalse(TokenRules.spamText("KABOSU", "Kabosu"));
+    assertFalse(TokenRules.spamText("BOMB", "bomb.money"), "a dot is not a link by itself");
+
+    Instant day = Instant.parse("2021-05-10T10:00:00Z");
+    List<CryptoWalletTransfer> rows = List.of(
+        // bought: BNB out with gas and the token in, same transaction
+        t(HASH1, null, CryptoWalletTransfer.OUT, 1_000, 21_000L, day),
+        t(HASH1, GOOD, CryptoWalletTransfer.IN, 5_000, null, day),
+        // dropped in by someone else, never moved
+        t(HASH2, AIRDROP, CryptoWalletTransfer.IN, 9_000, null, day));
+    assertEquals(Set.of(AIRDROP), TokenRules.unsolicited(rows));
+  }
+
+  @Test
+  void theVerdictFromWhatTheSourcesSaid() {
+    StringBuilder r = new StringBuilder();
+    assertEquals(CryptoWalletToken.Verdict.SPAM, TokenRules.verdict(new TokenRules.Checks(true, false, "x", null, null, null), r));
+    assertEquals("HONEYPOT", r.toString());
+    assertEquals(CryptoWalletToken.Verdict.UNPRICED,
+        TokenRules.verdict(new TokenRules.Checks(false, false, null, new BigDecimal("1e6"), new BigDecimal("1e6"), BigDecimal.ONE), new StringBuilder()));
+    // a price id, big reserves but no trading (the case of an old meme token): illiquid
+    assertEquals(CryptoWalletToken.Verdict.ILLIQUID, TokenRules.verdict(new TokenRules.Checks(false, false, "kabosu",
+        new BigDecimal("1609511.36"), new BigDecimal("2.87"), new BigDecimal("2.4e-9")), new StringBuilder()));
+    assertEquals(CryptoWalletToken.Verdict.VALUED, TokenRules.verdict(new TokenRules.Checks(false, false, "good",
+        new BigDecimal("80000"), new BigDecimal("5000"), BigDecimal.ONE), new StringBuilder()));
+  }
+
+  @Test
+  void theUsersChoiceIsOnTopOfTheVerdict() {
+    CryptoWalletToken t = token(GOOD, "KABOSU", CryptoWalletToken.Verdict.ILLIQUID);
+    assertFalse(t.counted());
+    t.setChoice(CryptoWalletToken.Choice.WHITELIST);
+    assertTrue(t.counted());
+    CryptoWalletToken v = token(AIRDROP, "GOOD", CryptoWalletToken.Verdict.VALUED);
+    assertTrue(v.counted());
+    v.setChoice(CryptoWalletToken.Choice.SPAM);
+    assertFalse(v.counted());
+  }
+
+  @Test
+  void assetNamesNeverTakeAListedOne() {
+    Map<String, String> listed = Map.of("USDT", "0x55d398326f99059ff775485246999027b3197955");
+    CryptoWalletToken fake = token(AIRDROP, "USDT", CryptoWalletToken.Verdict.VALUED);
+    assertEquals("USDT_00C2", TokenRules.asset(fake, listed, List.of(fake)));
+    CryptoWalletToken real = token("0x55d398326f99059ff775485246999027b3197955", "BSC-USD", CryptoWalletToken.Verdict.VALUED);
+    assertEquals("USDT", TokenRules.asset(real, listed, List.of(real)));
+    assertEquals("KABOSU", TokenRules.asset(token(GOOD, "Kabosu", CryptoWalletToken.Verdict.ILLIQUID), listed, List.of()));
+    assertEquals("TOKEN", TokenRules.cleanSymbol("éé"));
+  }
+
+  @Test
+  void movementsBeforeTheFirstReadingOfBnbAndCountedTokensOnly() {
+    CryptoWallet w = new CryptoWallet();
+    w.setId(1L);
+    w.setChain("BSC");
+    w.setLabel("main");
+    Instant may = Instant.parse("2021-05-10T10:00:00Z");
+    Instant today = Instant.parse("2026-12-03T10:00:00Z");
+    List<CryptoWalletTransfer> rows = List.of(
+        t(HASH1, null, CryptoWalletTransfer.OUT, 1_000_000_000_000_000_000L, 105_000_000_000_000L, may),
+        t(HASH1, GOOD, CryptoWalletTransfer.IN, 2_500_000_000L, null, may),
+        t(HASH2, AIRDROP, CryptoWalletTransfer.IN, 9_000, null, may),
+        // after the first reading: the readings tell
+        t(HASH3, null, CryptoWalletTransfer.IN, 5, null, today));
+    CryptoWalletToken good = token(GOOD, "GOOD", CryptoWalletToken.Verdict.VALUED);
+    good.setDecimals(9);
+    List<CryptoMovement> m = WalletHistory.movements(w, rows, LocalDate.of(2026, 12, 3), Map.of(GOOD, good),
+        Map.of(GOOD, "GOOD"));
+    assertEquals(3, m.size(), m.stream().map(x -> x.getKind() + " " + x.getAsset()).toList().toString());
+    assertEquals(CryptoMovement.Kind.FEE, m.get(0).getKind());
+    assertEquals(0, new BigDecimal("0.000105").compareTo(m.get(0).getUnits()));
+    assertEquals(CryptoMovement.Kind.WITHDRAWAL, m.get(1).getKind());
+    assertEquals("BNB", m.get(1).getAsset());
+    assertEquals(0, BigDecimal.ONE.compareTo(m.get(1).getUnits()));
+    assertEquals(CryptoMovement.Kind.DEPOSIT, m.get(2).getKind());
+    assertEquals("GOOD", m.get(2).getAsset());
+    assertEquals(0, new BigDecimal("2.5").compareTo(m.get(2).getUnits()));
+    assertEquals("BSC main", m.get(2).getSource());
+    // the airdrop is no movement at all: no units, no income
+    assertTrue(m.stream().noneMatch(x -> x.getKey().contains(AIRDROP)));
+  }
+
+  @Test
+  void theChecksOfTheSourcesFromRecordedAnswers() {
+    TokenChecks c = new TokenChecks("https://goplus.test/?c=", "https://gt.test/");
+    c.pauseMs = 0;
+    c.get = url -> url.startsWith("https://goplus.test")
+        ? new TokenChecks.Reply(200, "{\"code\":1,\"result\":{\"" + GOOD + "\":{\"is_honeypot\":\"0\",\"is_airdrop_scam\":\"0\"}}}")
+        : new TokenChecks.Reply(200, "{\"data\":{\"attributes\":{\"coingecko_coin_id\":\"good-token\",\"price_usd\":\"0.5\","
+            + "\"total_reserve_in_usd\":\"123456.789\",\"volume_usd\":{\"h24\":\"4321.5\"}}}}");
+    TokenRules.Checks r = c.check(GOOD);
+    assertFalse(r.honeypot());
+    assertEquals("good-token", r.priceId());
+    assertEquals(0, new BigDecimal("123456.789").compareTo(r.liquidityUsd()));
+    assertEquals(0, new BigDecimal("4321.5").compareTo(r.volumeUsd()));
+    // a source that does not answer: unknown, not spam
+    c.get = url -> new TokenChecks.Reply(-1, null);
+    TokenRules.Checks none = c.check(GOOD);
+    assertFalse(none.honeypot());
+    assertNull(none.priceId());
+    assertThrows(IllegalArgumentException.class, () -> c.check("https://evil.example"));
+    assertTrue(JSON != null);
+  }
+
+  private static CryptoWalletToken token(String contract, String symbol, CryptoWalletToken.Verdict verdict) {
+    CryptoWalletToken t = new CryptoWalletToken();
+    t.setId(new CryptoWalletToken.Key("BSC", contract));
+    t.setSymbol(symbol);
+    t.setVerdict(verdict);
+    return t;
+  }
+}

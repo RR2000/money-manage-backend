@@ -30,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
@@ -98,6 +99,11 @@ class CryptoWalletsTests {
     assertFalse(empty.get("historyConfigured").asBoolean());
     assertEquals("[\"BNB\",\"ZZWT\"]", empty.get("assets").toString());
     assertEquals(0, empty.get("wallets").size());
+    // no indexer here: no history, no tokens; a choice on a token never seen is refused
+    assertEquals(0, empty.get("tokens").size());
+    assertEquals("TOKEN_NOT_FOUND", call(auth, put("/api/crypto/wallets/tokens/0x" + "0".repeat(39) + "c")
+        .contentType(MediaType.APPLICATION_JSON).content("{\"choice\":\"WHITELIST\"}"), 404).get("code").asString());
+    assertEquals("WALLET_HISTORY_OFF", call(auth, post("/api/crypto/wallets/history"), 409).get("code").asString());
 
     assertEquals("WALLET_ADDRESS", add(auth, "{\"chain\":\"BSC\",\"address\":\"0x123\",\"label\":\"Cold\"}", 400)
         .get("code").asString());

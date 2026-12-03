@@ -6,11 +6,15 @@ import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** Watch-only wallets: the list with their last balances, a wallet more or less, and every wallet read now. */
+/**
+ * Watch-only wallets: the list with their last balances and the tokens of their history, a wallet more or less, every
+ * wallet read now, the history read now, the user's say on a token.
+ */
 @RestController
 @RequestMapping(path = "/api/crypto/wallets", produces = "application/json")
 public class CryptoWalletsController {
@@ -40,5 +44,19 @@ public class CryptoWalletsController {
   @PostMapping("/refresh")
   public CryptoWallets.Wallets refresh() {
     return wallets.refreshNow();
+  }
+
+  /** the history of every wallet read now, in the background */
+  @PostMapping("/history")
+  public ResponseEntity<Void> history() {
+    wallets.historyNow();
+    return ResponseEntity.accepted().build();
+  }
+
+  /** the user's say on a token of the history: WHITELIST, SPAM, HIDDEN, or null for the server's verdict */
+  @PutMapping("/tokens/{contract}")
+  public CryptoWallets.TokenView choose(@PathVariable String contract,
+                                        @RequestBody(required = false) CryptoWallets.TokenChoice body) {
+    return wallets.choose(contract, body);
   }
 }

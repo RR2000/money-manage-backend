@@ -81,21 +81,33 @@ public class BscBalances {
 
   /** the assets of the list: BNB first, then the tokens (zero included); all or an exception */
   public Map<String, BigDecimal> read(String address) throws IOException {
+    return read(address, List.of());
+  }
+
+  /** the assets of the list and the {@code extra} tokens (the ones the user counts, see WalletHistory) */
+  public Map<String, BigDecimal> read(String address, List<Token> extra) throws IOException {
     if (!ADDRESS.matcher(address).matches()) {
       throw new IllegalArgumentException("address");
     }
     Map<String, BigDecimal> out = new LinkedHashMap<>();
     out.put(NATIVE, units(quantity(transport.post(url, getBalance(address))), NATIVE_DECIMALS));
-    for (Token t : tokens) {
-      Integer d = decimals.get(t.contract());
-      if (d == null) {
-        d = decimals(quantity(transport.post(url, call(t.contract(), DECIMALS))));
-        decimals.put(t.contract(), d);
-      }
-      out.merge(t.symbol(), units(quantity(transport.post(url, call(t.contract(), balanceOf(address)))), d),
-          BigDecimal::add);
+    List<Token> all = new ArrayList<>(tokens);
+    all.addAll(extra);
+    for (Token t : all) {
+      out.merge(t.symbol(), units(quantity(transport.post(url, call(t.contract(), balanceOf(address)))),
+          decimalsOf(t.contract())), BigDecimal::add);
     }
     return out;
+  }
+
+  /** the decimals of a token contract (a read of the contract, once per run of the server) */
+  public int decimalsOf(String contract) throws IOException {
+    Integer d = decimals.get(contract);
+    if (d == null) {
+      d = decimals(quantity(transport.post(url, call(contract, DECIMALS))));
+      decimals.put(contract, d);
+    }
+    return d;
   }
 
   // ---- requests and answers, without the network

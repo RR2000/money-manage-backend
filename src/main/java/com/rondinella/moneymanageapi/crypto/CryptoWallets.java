@@ -6,7 +6,6 @@ import com.rondinella.moneymanageapi.banktransactions.AccountPages;
 import com.rondinella.moneymanageapi.common.ApiError;
 import com.rondinella.moneymanageapi.tenant.TenantContext;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.ObjectProvider;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.http.HttpStatus;
 import org.springframework.scheduling.annotation.Scheduled;
@@ -39,8 +38,10 @@ import java.util.concurrent.locks.ReentrantLock;
  * and when the user asks; each reading is kept as the balances of that day. Their holdings are the source
  * "BSC &lt;label&gt;" in the crypto overview and in the net worth from the first reading on ({@link WalletMovements}).
  * {@code app.crypto.wallets.enabled=false} (the tests): no node is ever called.
- * <p>The movements before the first reading need an indexer ({@link WalletHistoryReader}), not set up: until then the
- * cost of a wallet is its value on the day of its first reading.
+ * <p>The movements before the first reading come from the indexer ({@link WalletHistory}), when one is set up: only BNB
+ * and the tokens the user counts; without it the cost of a wallet is its value on the day of its first reading. The
+ * tokens seen in the history are listed with the server's verdict (valued, illiquid, unpriced, spam) and the user's
+ * choice on top (whitelist, spam, hidden).
  */
 @Slf4j
 @Service
@@ -51,10 +52,26 @@ public class CryptoWallets {
   public record Balance(String asset, BigDecimal units, BigDecimal price, BigDecimal value) {
   }
 
-  /** a wallet with the balances of its last reading (the assets with units only) */
+  /**
+   * a wallet with the balances of its last reading (the assets with units only); history: the first block not read
+   * yet (0: not started), when, what stopped it, how many transfers are known
+   */
   public record WalletView(Long id, String chain, String address, String label, String source, Instant createdAt,
                            Instant lastRefreshAt, String lastError, LocalDate firstDay, LocalDate lastDay,
-                           List<Balance> balances, BigDecimal value) {
+                           List<Balance> balances, BigDecimal value, long historyNextBlock, Instant historyScannedAt,
+                           String historyError, long historyTransfers) {
+  }
+
+  /**
+   * a token seen in the history: counted (in the holdings and the totals) or not, and why; illiquid: counted although
+   * it has no price or too little liquidity (whitelisted); asset: its name in the holdings when counted
+   */
+  public record TokenView(String chain, String contract, String symbol, String name, String verdict, String reason,
+                          String choice, boolean counted, boolean illiquid, String asset, String priceId,
+                          BigDecimal liquidityUsd, BigDecimal volumeUsd) {
+  }
+
+  public record TokenChoice(String choice) {
   }
 
   /**
@@ -63,7 +80,7 @@ public class CryptoWallets {
    * @param assets            what is read on each chain: the coin and the tokens of the list
    */
   public record Wallets(boolean enabled, boolean historyConfigured, List<String> chains, List<String> assets,
-                        List<WalletView> wallets) {
+                        List<WalletView> wallets, List<TokenView> tokens) {
   }
 
   public record WalletRequest(String chain, String address, String label) {
@@ -74,13 +91,16 @@ public class CryptoWallets {
   private final BscBalances bsc;
   private final CryptoPrices prices;
   private final UserRepository users;
-  private final WalletHistoryReader history;
+  private final WalletHistory history;
+  private final CryptoWalletTransferRepository transfers;
+  private final CryptoWalletTokenRepository tokens;
   private final TransactionTemplate tx;
   private final boolean enabled;
   private final Map<String, ReentrantLock> locks = new ConcurrentHashMap<>();
 
   public CryptoWallets(CryptoWalletRepository wallets, CryptoWalletBalanceRepository balances, BscBalances bsc,
-                       CryptoPrices prices, UserRepository users, ObjectProvider<WalletHistoryReader> history,
+                       CryptoPrices prices, UserRepository users, WalletHistory history,
+                       CryptoWalletTransferRepository transfers, CryptoWalletTokenRepository tokens,
                        PlatformTransactionManager transactions,
                        @Value("${app.crypto.wallets.enabled:true}") boolean enabled) {
     this.wallets = wallets;
@@ -88,7 +108,9 @@ public class CryptoWallets {
     this.bsc = bsc;
     this.prices = prices;
     this.users = users;
-    this.history = history.getIfAvailable(() -> WalletHistoryReader.NONE);
+    this.history = history;
+    this.transfers = transfers;
+    this.tokens = tokens;
     this.tx = new TransactionTemplate(transactions);
     this.enabled = enabled;
   }
@@ -108,12 +130,70 @@ public class CryptoWallets {
     CryptoPortfolio.Pricer pricer = new CryptoPortfolio.Pricer(List.of(), prices.prices(assets));
     List<WalletView> views = new ArrayList<>();
     for (CryptoWallet w : all) {
-      views.add(view(w, byWallet.getOrDefault(w.getId(), List.of()), pricer, today));
+      views.add(view(w, byWallet.getOrDefault(w.getId(), List.of()), pricer, today, transfers.countByWalletId(w.getId())));
     }
     List<String> read = new ArrayList<>();
     read.add(BscBalances.NATIVE);
     bsc.tokens().forEach(t -> read.add(t.symbol()));
-    return new Wallets(enabled, history.configured(), List.of(BscBalances.CHAIN), read, views);
+    history.extraTokens().forEach(t -> read.add(t.symbol()));
+    return new Wallets(enabled, history.configured(), List.of(BscBalances.CHAIN), read, views, tokenViews());
+  }
+
+  private List<TokenView> tokenViews() {
+    List<CryptoWalletToken> all = tokens.findAllByOrderBySymbolAsc();
+    List<CryptoWalletToken> counted = all.stream().filter(CryptoWalletToken::counted).toList();
+    Map<String, String> listed = history.listed();
+    List<TokenView> out = new ArrayList<>();
+    for (CryptoWalletToken t : all) {
+      boolean c = t.counted();
+      boolean illiquid = c && t.getVerdict() != CryptoWalletToken.Verdict.VALUED;
+      out.add(new TokenView(t.getId().getChain(), t.contract(), t.getSymbol(), t.getName(),
+          t.getVerdict() == null ? null : t.getVerdict().name(), t.getReason(),
+          t.getChoice() == null ? null : t.getChoice().name(), c, illiquid,
+          c ? TokenRules.asset(t, listed, counted) : null, t.getPriceId(), t.getLiquidityUsd(), t.getVolumeUsd()));
+    }
+    return out;
+  }
+
+  /** the user's say on a token: WHITELIST, SPAM, HIDDEN, or null (back to the server's verdict) */
+  public TokenView choose(String contract, TokenChoice body) {
+    String c = contract == null ? "" : contract.strip().toLowerCase(Locale.ROOT);
+    CryptoWalletToken t = tokens.findById(new CryptoWalletToken.Key(BscBalances.CHAIN, c)).orElseThrow(
+        () -> new ApiError(HttpStatus.NOT_FOUND, "TOKEN_NOT_FOUND", "No such token in the history of the wallets"));
+    String raw = body == null || body.choice() == null || body.choice().isBlank() ? null
+        : body.choice().strip().toUpperCase(Locale.ROOT);
+    CryptoWalletToken.Choice choice;
+    try {
+      choice = raw == null ? null : CryptoWalletToken.Choice.valueOf(raw);
+    } catch (IllegalArgumentException e) {
+      throw new ApiError(HttpStatus.BAD_REQUEST, "TOKEN_CHOICE", "The choice is WHITELIST, SPAM, HIDDEN or empty");
+    }
+    t.setChoice(choice);
+    tokens.saveAndFlush(t);
+    if (enabled) {
+      // a token counted now: its decimals, its price and a reading with it, in the background
+      String schema = TenantContext.current();
+      Thread.ofVirtual().name("crypto-wallet-token").start(() -> {
+        try {
+          TenantContext.runAs(schema, () -> withLock(schema, () -> {
+            history.fillDecimals();
+            history.priceCounted(today());
+            return refreshAllLocked(today());
+          }));
+        } catch (RuntimeException e) {
+          log.warn("Crypto wallets: token choice follow-up failed ({})", e.getClass().getSimpleName());
+        }
+      });
+    }
+    return tokenViews().stream().filter(v -> v.contract().equals(c)).findFirst().orElseThrow();
+  }
+
+  /** the history of every wallet of the user read now, in the background (where an indexer is set up) */
+  public void historyNow() {
+    if (!enabled || !history.configured()) {
+      throw new ApiError(HttpStatus.CONFLICT, "WALLET_HISTORY_OFF", "This server has no indexer for the history of the wallets");
+    }
+    history.later(TenantContext.current());
   }
 
   /** a wallet more; read right away in the background */
@@ -151,7 +231,7 @@ public class CryptoWallets {
     if (enabled) {
       refreshLater(TenantContext.current(), w.getId());
     }
-    return view(w, List.of(), new CryptoPortfolio.Pricer(List.of(), Map.of()), today());
+    return view(w, List.of(), new CryptoPortfolio.Pricer(List.of(), Map.of()), today(), 0);
   }
 
   /** the wallet and its readings */
@@ -181,9 +261,28 @@ public class CryptoWallets {
       return List.of();
     }
     Map<Long, List<CryptoWalletBalance>> byWallet = readings();
+    // the history: BNB and the counted tokens, before each wallet's first reading
+    Map<Long, List<CryptoWalletTransfer>> rows = new HashMap<>();
+    transfers.findAllByOrderByWalletIdAscBlockAscIdAsc().forEach(
+        t -> rows.computeIfAbsent(t.getWalletId(), k -> new ArrayList<>()).add(t));
+    List<CryptoWalletToken> counted = history.counted();
+    Map<String, String> listed = history.listed();
+    Map<String, CryptoWalletToken> countedByContract = new HashMap<>();
+    Map<String, String> assetByContract = new HashMap<>();
+    for (CryptoWalletToken t : counted) {
+      countedByContract.put(t.contract(), t);
+      assetByContract.put(t.contract(), TokenRules.asset(t, listed, counted));
+    }
     List<CryptoMovement> out = new ArrayList<>();
     for (CryptoWallet w : all) {
-      out.addAll(WalletMovements.of(w, byWallet.getOrDefault(w.getId(), List.of()), stored));
+      List<CryptoWalletBalance> readings = byWallet.getOrDefault(w.getId(), List.of());
+      LocalDate first = readings.stream().map(CryptoWalletBalance::getDay).min(Comparator.naturalOrder()).orElse(null);
+      List<CryptoMovement> past = WalletHistory.movements(w, rows.getOrDefault(w.getId(), List.of()), first,
+          countedByContract, assetByContract);
+      out.addAll(past);
+      List<CryptoMovement> known = new ArrayList<>(stored);
+      known.addAll(past);
+      out.addAll(WalletMovements.of(w, readings, known));
     }
     return out;
   }
@@ -200,7 +299,9 @@ public class CryptoWallets {
     int failed = 0;
     for (User user : users.findAll()) {
       try {
-        failed += TenantContext.runAs(TenantContext.schemaOf(user.getId()), () -> refreshAll(day));
+        String schema = TenantContext.schemaOf(user.getId());
+        failed += TenantContext.runAs(schema, () -> refreshAll(day));
+        history.later(schema);
       } catch (RuntimeException e) {
         log.warn("Crypto wallets: daily reading failed for a user ({})", e.getClass().getSimpleName());
       }
@@ -215,6 +316,7 @@ public class CryptoWallets {
           wallets.findById(id).ifPresent(w -> refresh(w, today()));
           return 0;
         }));
+        history.later(schema);
       } catch (RuntimeException e) {
         log.warn("Crypto wallets: first reading failed ({})", e.getClass().getSimpleName());
       }
@@ -224,15 +326,17 @@ public class CryptoWallets {
   /** every wallet of the current user; how many could not be read */
   int refreshAll(LocalDate day) {
     String schema = TenantContext.current();
-    return withLock(schema, () -> {
-      int failed = 0;
-      for (CryptoWallet w : wallets.findAllByOrderByIdAsc()) {
-        if (refresh(w, day) != null) {
-          failed++;
-        }
+    return withLock(schema, () -> refreshAllLocked(day));
+  }
+
+  private int refreshAllLocked(LocalDate day) {
+    int failed = 0;
+    for (CryptoWallet w : wallets.findAllByOrderByIdAsc()) {
+      if (refresh(w, day) != null) {
+        failed++;
       }
-      return failed;
-    });
+    }
+    return failed;
   }
 
   private <T> T withLock(String schema, java.util.function.Supplier<T> work) {
@@ -249,7 +353,7 @@ public class CryptoWallets {
   String refresh(CryptoWallet w, LocalDate day) {
     Map<String, BigDecimal> units;
     try {
-      units = bsc.read(w.getAddress());
+      units = bsc.read(w.getAddress(), history.extraTokens());
     } catch (BscBalances.RpcException e) {
       return failed(w, e.code);
     } catch (IOException e) {
@@ -303,7 +407,7 @@ public class CryptoWallets {
   }
 
   private static WalletView view(CryptoWallet w, List<CryptoWalletBalance> rows, CryptoPortfolio.Pricer pricer,
-                                 LocalDate today) {
+                                 LocalDate today, long historyTransfers) {
     NavigableMap<LocalDate, List<CryptoWalletBalance>> days = new TreeMap<>();
     rows.forEach(b -> days.computeIfAbsent(b.getDay(), d -> new ArrayList<>()).add(b));
     List<Balance> last = new ArrayList<>();
@@ -324,6 +428,8 @@ public class CryptoWallets {
     }
     return new WalletView(w.getId(), w.getChain(), w.getAddress(), w.getLabel(), w.source(), w.getCreatedAt(),
         w.getLastRefreshAt(), w.getLastError(), days.isEmpty() ? null : days.firstKey(),
-        days.isEmpty() ? null : days.lastKey(), last, total);
+        days.isEmpty() ? null : days.lastKey(), last, total,
+        w.getHistoryNextBlock() == null ? 0 : w.getHistoryNextBlock(), w.getHistoryScannedAt(), w.getHistoryError(),
+        historyTransfers);
   }
 }
