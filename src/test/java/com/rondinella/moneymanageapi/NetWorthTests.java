@@ -120,6 +120,14 @@ class NetWorthTests {
       assertTrue(dec(points.get(i).get("cash")).signum() > 0);
     }
     assertEquals(today, points.get(points.size() - 1));
+    // the factor to euro of today: the real total is the total times it (1 today)
+    for (JsonNode point : points) {
+      BigDecimal factor = dec(point.get("realFactor"));
+      assertTrue(factor.signum() > 0, point.toString());
+      BigDecimal gap = dec(point.get("total")).multiply(factor).subtract(dec(point.get("realTotal"))).abs();
+      assertTrue(gap.compareTo(BigDecimal.ONE) < 0, point.toString());
+    }
+    assertEquals(0, BigDecimal.ONE.compareTo(dec(today.get("realFactor"))));
   }
 
   @Test
@@ -241,6 +249,9 @@ class NetWorthTests {
     for (JsonNode point : points) {
       boolean after = !LocalDate.parse(point.get("date").asString()).isBefore(valued);
       assertEquals(0, new BigDecimal(after ? "1500" : "500").compareTo(dec(point.get("otherAssets"))), point.toString());
+      // the credit apart too, inside the other assets; no savings account
+      assertEquals(0, new BigDecimal("500").compareTo(dec(point.get("credits"))), point.toString());
+      assertEquals(0, dec(point.get("savings")).signum());
     }
   }
 

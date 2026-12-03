@@ -170,6 +170,12 @@ class DerivedAccountsTests {
     assertEquals(4, after.get("transfers").asLong());
     assertEquals(0, dec(after.get("balance")).compareTo(new BigDecimal("1600.5")), "the real balance of today holds");
 
+    // in the net worth: in the cash, and apart as savings (the composition chart)
+    JsonNode worth = get(auth, "/api/net-worth?from=" + start).get("today");
+    assertEquals(0, dec(worth.get("savings")).compareTo(new BigDecimal("1600.5")), worth.toString());
+    assertEquals(0, dec(worth.get("cash")).compareTo(new BigDecimal("3002.5")), "1402 + 1600.5: " + worth);
+    assertEquals(0, dec(worth.get("credits")).signum());
+
     // the source of a derived account and the derived one are not deleted as money accounts
     send(auth, "POST", "/api/money-accounts/delete", "{\"name\":\"" + SOURCE + "\",\"confirm\":\"" + SOURCE + "\"}", 409);
     send(auth, "POST", "/api/money-accounts/delete", "{\"name\":\"" + SAVINGS + "\",\"confirm\":\"" + SAVINGS + "\"}", 409);
