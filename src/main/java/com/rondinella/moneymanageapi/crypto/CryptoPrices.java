@@ -81,6 +81,21 @@ public class CryptoPrices {
     return changed;
   }
 
+  /** an asset priced by this id of the price source (a token found by its contract); how many changed */
+  public int register(String symbol, String id) {
+    String s = symbol.toUpperCase(Locale.ROOT);
+    return jdbc.update("INSERT INTO public.crypto_asset (symbol, source_id) VALUES (?, ?) ON CONFLICT (symbol) "
+        + "DO UPDATE SET source_id = EXCLUDED.source_id "
+        + "WHERE crypto_asset.source_id IS NULL AND EXCLUDED.source_id IS NOT NULL", s, id);
+  }
+
+  /** the last stored price of an asset on or before {@code day}; null: none */
+  public BigDecimal lastPrice(String symbol, LocalDate day) {
+    List<BigDecimal> rows = jdbc.query("SELECT eur FROM public.crypto_price WHERE symbol = ? AND day <= ? ORDER BY day DESC LIMIT 1",
+        (rs, i) -> rs.getBigDecimal(1), symbol, Date.valueOf(day));
+    return rows.isEmpty() ? null : rows.getFirst();
+  }
+
   /** the stored prices of these assets, by day */
   public Map<String, NavigableMap<LocalDate, BigDecimal>> prices(Collection<String> symbols) {
     Map<String, NavigableMap<LocalDate, BigDecimal>> out = new HashMap<>();
