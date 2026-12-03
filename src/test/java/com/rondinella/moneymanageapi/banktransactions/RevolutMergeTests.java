@@ -170,6 +170,24 @@ class RevolutMergeTests {
   }
 
   @Test
+  void identicalRowsOfADayAreFoundOneByOneWhenTheStatementComesAgain() throws Exception {
+    // two equal deposits on the same day, both already in the account: each finds one, nothing new, nothing ambiguous
+    String twice = SAVINGS + "\n\"Jul 10, 2025\",Deposit to 'Savings Esempio',,\"€100.00\",,\"€10,600.70\""
+        + "\n\"Jul 10, 2025\",Deposit to 'Savings Esempio',,\"€100.00\",,\"€10,700.70\"";
+    List<RevolutMerge.Row> rows = RevolutMerge.parse(twice);
+    List<RevolutMerge.Existing> existing = List.of(
+        new RevolutMerge.Existing(30, LocalDateTime.parse("2025-07-10T12:00:00"), "Deposit to 'Savings Esempio'",
+            new BigDecimal("100.00"), "EUR"),
+        new RevolutMerge.Existing(31, LocalDateTime.parse("2025-07-10T12:00:00"), "Deposit to 'Savings Esempio'",
+            new BigDecimal("100.00"), "EUR"));
+    RevolutMerge.Plan plan = RevolutMerge.plan(rows, existing, RevolutMerge.SAVINGS_PRODUCT);
+    assertEquals(30L, plan.matched().get(rows.get(4)));
+    assertEquals(31L, plan.matched().get(rows.get(5)));
+    assertEquals(List.of(), plan.ambiguous());
+    assertEquals(4, plan.fresh().size());
+  }
+
+  @Test
   void theSameInterestOnTwoDaysGoesToTheSameDay() throws Exception {
     // the account has the interest of both days already: each row is its own day's, nothing new, nothing ambiguous
     List<RevolutMerge.Row> rows = RevolutMerge.parse(SAVINGS);

@@ -20,8 +20,9 @@ import java.util.Locale;
 import java.util.Set;
 
 /**
- * The two Degiro exports, read by column name, never by position: "Transazioni"/"Transactions" (Transactions.csv,
- * the executions) and "Estratto conto"/"Account statement" (Account.csv, the cash movements). Headers in Italian and
+ * The Degiro exports, read by column name, never by position: "Transazioni"/"Transactions" (Transactions.csv,
+ * the executions), "Estratto conto"/"Account statement" (Account.csv, the cash movements) and "Portafoglio"/"Portfolio"
+ * (Portfolio.csv, the units held today). Headers in Italian and
  * English (the formats checked), and the German, Dutch, Spanish and French names of the same columns. A currency is
  * the unnamed column next to its amount (Degiro puts the header on one of the two): whichever of the two holds a
  * three-letter code. Nothing is converted.
@@ -31,6 +32,10 @@ public final class DegiroCsv {
   /** One execution. currency: of the price; feeCurrency: of the fee; null when the file does not say. */
   public record Trade(Timestamp datetime, String product, String isin, BigDecimal quantity, BigDecimal price,
                       String currency, BigDecimal fee, String feeCurrency, String orderId) {
+  }
+
+  /** One line of the portfolio export: a product held and how many units. */
+  public record Holding(String product, String isin, BigDecimal quantity) {
   }
 
   /** One cash movement of the account statement. */
@@ -56,6 +61,12 @@ public final class DegiroCsv {
   private static final Set<String> CHANGE = Set.of("variazione", "change", "anderung", "mutatie", "variacion",
       "mouvement", "mouvements");
   private static final Set<String> ORDER_ID = Set.of("idordine", "orderid", "idorden", "idordre", "iddellordine");
+
+  /** the portfolio export: "Symbol/ISIN" or "Codice" holds the ISIN, "Amount" the units */
+  private static final Set<String> HOLDING_ISIN = Set.of("isin", "codiceisin", "symbolisin", "codice", "symboolisin");
+  private static final Set<String> HOLDING_QUANTITY = Set.of("quantita", "quantity", "amount", "anzahl", "aantal",
+      "cantidad", "quantite", "nombre");
+  private static final java.util.regex.Pattern ISIN_FORMAT = java.util.regex.Pattern.compile("[A-Z]{2}[A-Z0-9]{9}[0-9]");
 
   private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d-M-uuuu");
   private static final DateTimeFormatter DAY_SLASH = DateTimeFormatter.ofPattern("d/M/uuuu");
@@ -91,6 +102,35 @@ public final class DegiroCsv {
           order.isEmpty() || order.length() > 64 ? null : order));
     }
     return trades;
+  }
+
+  /**
+   * The portfolio export: the lines with an ISIN and units (the cash lines have none and are left out); the units of
+   * one ISIN on several lines (several exchanges) are added up.
+   */
+  public static List<Holding> portfolio(String csv) {
+    Table t = table(csv);
+    int product = t.column(PRODUCT);
+    int isin = t.column(HOLDING_ISIN);
+    int quantity = t.column(HOLDING_QUANTITY);
+    if (isin < 0 || quantity < 0) {
+      throw new IllegalArgumentException("not a Degiro portfolio export");
+    }
+    java.util.Map<String, Holding> byIsin = new java.util.LinkedHashMap<>();
+    for (String[] row : t.rows()) {
+      String code = cell(row, isin).toUpperCase(Locale.ROOT);
+      String units = cell(row, quantity);
+      if (!ISIN_FORMAT.matcher(code).matches() || units.isEmpty()) {
+        continue;
+      }
+      BigDecimal q = number(units);
+      byIsin.merge(code, new Holding(product < 0 ? "" : cell(row, product), code, q),
+          (a, b) -> new Holding(a.product(), a.isin(), a.quantity().add(b.quantity())));
+    }
+    if (byIsin.isEmpty()) {
+      throw new IllegalArgumentException("no product in the portfolio export");
+    }
+    return List.copyOf(byIsin.values());
   }
 
   /**

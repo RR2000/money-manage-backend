@@ -261,14 +261,34 @@ public final class RevolutMerge {
         wanted.add(r);
       }
     }
+    // identical rows (same day, amount and text) and identical movements pair off one by one, in order: a statement
+    // imported again finds each of them, however many equal ones a day has
+    Map<Row, Long> matched = new HashMap<>();
+    Set<Long> taken = new HashSet<>();
+    Map<List<String>, java.util.ArrayDeque<Existing>> exact = new HashMap<>();
+    for (Existing e : existing) {
+      exact.computeIfAbsent(key(e.datetime().toLocalDate(), e.amount(), e.description()),
+          k -> new java.util.ArrayDeque<>()).add(e);
+    }
+    List<Row> rest = new ArrayList<>();
+    for (Row r : wanted) {
+      java.util.ArrayDeque<Existing> equal = exact.get(key(dayOf(r).toLocalDate(), r.amount(), r.description()));
+      Existing e = equal == null ? null : equal.poll();
+      if (e != null) {
+        matched.put(r, e.id());
+        taken.add(e.id());
+      } else {
+        rest.add(r);
+      }
+    }
     // for each row its candidates with their score; for each movement the rows that want it
     Map<Row, List<long[]>> scored = new HashMap<>();
     Map<Long, Integer> bestFor = new HashMap<>();
     Map<Long, Integer> bestCount = new HashMap<>();
-    for (Row r : wanted) {
+    for (Row r : rest) {
       List<long[]> list = new ArrayList<>();
       for (Existing e : existing) {
-        if (same(r, e)) {
+        if (!taken.contains(e.id()) && same(r, e)) {
           int s = score(r.description(), e.description()) * 10 + (DAYS - days(r, e));
           list.add(new long[] {e.id(), s});
           int prev = bestFor.getOrDefault(e.id(), -1);
@@ -284,9 +304,10 @@ public final class RevolutMerge {
     }
     List<Row> fresh = new ArrayList<>();
     List<Row> ambiguous = new ArrayList<>();
-    Map<Row, Long> matched = new HashMap<>();
-    Set<Long> taken = new HashSet<>();
     for (Row r : wanted) {
+      if (matched.containsKey(r)) {
+        continue;
+      }
       List<long[]> list = scored.get(r);
       if (list.isEmpty()) {
         fresh.add(r);
@@ -303,6 +324,12 @@ public final class RevolutMerge {
       }
     }
     return new Plan(fresh, matched, ambiguous, skipped);
+  }
+
+  /** day, amount and text of a row or a movement, for the identical ones */
+  private static List<String> key(LocalDate day, BigDecimal amount, String description) {
+    return List.of(String.valueOf(day), amount == null ? "" : amount.stripTrailingZeros().toPlainString(),
+        description == null ? "" : description.strip());
   }
 
   /** the moment of a row as a movement: when it was completed, else when it started */

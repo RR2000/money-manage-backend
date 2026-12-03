@@ -58,7 +58,8 @@ public class DemoGuard extends OncePerRequestFilter {
       new Rule(HttpMethod.POST, "/api/crypto/wallets/**", NO_WALLETS));
 
   private static final List<String> UPLOADS = List.of(
-      "/api/banks/transactions/*/upload", "/api/brokers/transactions/upload", "/api/instruments/*/prices");
+      "/api/banks/transactions/*/upload", "/api/brokers/transactions/upload", "/api/brokers/transactions/check",
+      "/api/brokers/transactions/reconcile", "/api/instruments/*/prices");
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final AntPathMatcher PATHS = new AntPathMatcher();

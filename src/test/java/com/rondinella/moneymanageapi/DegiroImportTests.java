@@ -124,6 +124,94 @@ class DegiroImportTests {
         .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
   }
 
+  /** one execution in a Transactions.csv in English, the price with four decimals */
+  private static String exact(String time, String price, String order) {
+    return "Date,Time,Product,ISIN,Reference exchange,Venue,Quantity,Price,,Local value,,Value,,Exchange rate,"
+        + "Transaction and/or third party fees,,Total,,Order ID\n"
+        + "03-11-2026," + time + ",ETF FINTO MONDO,IE0000000011,EAM,XAMS,5," + price + ",EUR,-400.62,EUR,-400.62,EUR,,"
+        + "-2.00,EUR,-402.62,EUR," + order + "\n";
+  }
+
+  private tools.jackson.databind.JsonNode check(Account a, String csv) throws Exception {
+    return JSON.readTree(mvc.perform(post("/api/brokers/transactions/check").header("Authorization", a.auth())
+            .contentType("text/csv;charset=UTF-8").content(csv.getBytes(StandardCharsets.UTF_8)))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+  }
+
+  @Test
+  void aRowOfTheOldImportWithTheRoundedPriceIsFoundNotDoubled() throws Exception {
+    Account a = register();
+    // the old import: the price rounded to the cent, no currency, no order id
+    jdbc.update("INSERT INTO " + a.schema() + ".broker_transaction (datetime, description, isin, quantity, stock_price, fee) "
+        + "VALUES ('2026-11-03 10:15', 'ETF FINTO MONDO', 'IE0000000011', 5, 80.12, 2)");
+    String csv = exact("10:15", "80.1249", DegiroFiles.ORDER_1);
+    var checked = check(a, csv);
+    assertEquals(1, checked.get("rows").asInt());
+    assertEquals(1, checked.get("matched").asInt());
+    assertEquals(0, checked.get("fresh").asInt());
+    assertEquals(0, count(a, "broker_transaction") - 1, "the check writes nothing");
+    assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM " + a.schema()
+        + ".broker_transaction WHERE currency IS NOT NULL", Integer.class), "the check changes nothing");
+    trades(a, csv);
+    assertEquals(1, count(a, "broker_transaction"));
+    assertEquals("80.1249", jdbc.queryForObject("SELECT stock_price::text FROM " + a.schema() + ".broker_transaction",
+        String.class).replaceAll("0+$", ""), "the exact price");
+    assertEquals("EUR", jdbc.queryForObject("SELECT currency FROM " + a.schema() + ".broker_transaction", String.class));
+  }
+
+  @Test
+  void theCheckFlagsLookalikesAndTheReviewFindsTheCopiesOfAnOldImport() throws Exception {
+    Account a = register();
+    // what two imports left: the old copy (rounded, no currency, no order) and the new one (exact, EUR, order)
+    jdbc.update("INSERT INTO " + a.schema() + ".broker_transaction (datetime, description, isin, quantity, stock_price, fee) "
+        + "VALUES ('2026-11-03 10:15', 'ETF FINTO MONDO', 'IE0000000011', 5, 80.12, 2)");
+    jdbc.update("INSERT INTO " + a.schema() + ".broker_transaction (datetime, description, isin, quantity, stock_price, fee, "
+        + "currency, fee_currency, order_id) VALUES ('2026-11-03 10:15', 'ETF FINTO MONDO', 'IE0000000011', 5, 80.1249, 2, "
+        + "'EUR', 'EUR', ?)", DegiroFiles.ORDER_1);
+    long oldId = jdbc.queryForObject("SELECT id FROM " + a.schema() + ".broker_transaction WHERE currency IS NULL", Long.class);
+    long newId = jdbc.queryForObject("SELECT id FROM " + a.schema() + ".broker_transaction WHERE currency = 'EUR'", Long.class);
+    var review = JSON.readTree(mvc.perform(get("/api/brokers/transactions/review").header("Authorization", a.auth()))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    assertEquals(1, review.get("copies").size());
+    assertEquals(oldId, review.get("copies").get(0).get("drop").get("id").asLong());
+    assertEquals(newId, review.get("copies").get(0).get("keep").get("id").asLong());
+    assertEquals(0, review.get("sales").size());
+
+    // the same execution with another time and another order id: new for the import, but it looks like one there
+    var checked = check(a, exact("14:00", "80.13", "0a1b2c3d-0000-4000-8000-000000000009"));
+    assertEquals(1, checked.get("fresh").asInt());
+    assertEquals(1, checked.get("lookalikes").size());
+    assertEquals("2026-11-03", checked.get("fileFrom").asString());
+    assertEquals("2026-11-03", checked.get("thereTo").asString());
+    assertEquals(2, count(a, "broker_transaction"));
+  }
+
+  @Test
+  void theUnitsOfTheBrokerAgainstTheOnesInMoney() throws Exception {
+    Account a = register();
+    trades(a, DegiroFiles.TRANSACTIONS_IT);
+    String portfolio = "Product,Symbol/ISIN,Amount,Closing,Local value,,Value in EUR\n"
+        + "ETF FINTO MONDO,IE0000000011,4,80.00,EUR 320.00,,320.00\n"
+        + "CASH & CASH FUND & FTX CASH (EUR),,,,EUR 10.00,,10.00\n";
+    var r = JSON.readTree(mvc.perform(post("/api/brokers/transactions/reconcile").header("Authorization", a.auth())
+            .contentType("text/csv;charset=UTF-8").content(portfolio.getBytes(StandardCharsets.UTF_8)))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    assertEquals(2, r.get("mismatches").asInt());
+    assertEquals("IE0000000011", r.get("rows").get(0).get("isin").asString());
+    assertEquals(0, r.get("rows").get(0).get("broker").decimalValue().compareTo(new java.math.BigDecimal("4")));
+    assertEquals(0, r.get("rows").get(0).get("money").decimalValue().compareTo(new java.math.BigDecimal("5")));
+    assertEquals(0, r.get("rows").get(0).get("difference").decimalValue().compareTo(java.math.BigDecimal.ONE));
+    assertTrue(r.get("rows").get(1).get("broker").isNull(), "not in the broker's list");
+
+    mvc.perform(post("/api/brokers/transactions/reconcile").header("Authorization", a.auth())
+            .contentType(org.springframework.http.MediaType.APPLICATION_JSON)
+            .content("[{\"isin\":\"IE0000000011\",\"units\":5},{\"isin\":\"us0000000022\",\"units\":4}]"))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.mismatches").value(0));
+    mvc.perform(post("/api/brokers/transactions/reconcile").header("Authorization", a.auth())
+            .contentType("text/csv").content("a,b\n1,2\n"))
+        .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("CSV_UNREADABLE"));
+  }
+
   @Test
   void theAccountStatementKeepsUsdDividendsInUsdAndIsNotDoubled() throws Exception {
     Account a = register();
