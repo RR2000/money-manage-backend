@@ -6,8 +6,8 @@ import com.rondinella.moneymanageapi.brokertransactions.BrokerTransactionReposit
 import com.rondinella.moneymanageapi.categories.Category;
 import com.rondinella.moneymanageapi.categories.CategoryRepository;
 import com.rondinella.moneymanageapi.crypto.Crypto;
+import com.rondinella.moneymanageapi.crypto.CryptoFiscal;
 import com.rondinella.moneymanageapi.crypto.CryptoMovement;
-import com.rondinella.moneymanageapi.crypto.CryptoPortfolio;
 import com.rondinella.moneymanageapi.investments.Portfolio;
 import jakarta.persistence.EntityManager;
 import org.springframework.context.annotation.Lazy;
@@ -15,14 +15,18 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.sql.Timestamp;
+import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -34,6 +38,9 @@ import java.util.stream.Collectors;
  * <p>
  * The F24 payment: a movement out in euro, not an internal transfer, in a category named as in {@link #TAX_CATEGORIES}
  * ("Tasse") or with "F24" in its description ("delega F24").
+ * <p>
+ * Crypto: the disposals as the user's rule counts them ({@link CryptoFiscal}): to euro always taxable, between crypto
+ * never, to stablecoins as set ({@link #setCryptoRule}; no setting: the Agenzia's reading).
  */
 @Service
 public class Taxes {
@@ -58,7 +65,31 @@ public class Taxes {
 
   /** {@code open}: what is owed today on the open liabilities together */
   public record Overview(LocalDate today, List<TaxRules.Liability> liabilities, BigDecimal open,
-                         List<RegimeView> regimes, Latent latent) {
+                         List<RegimeView> regimes, Latent latent, CryptoRuleView cryptoRule,
+                         List<OperationTotal> cryptoOperations) {
+  }
+
+  /** an asset of the user and its class for the crypto taxes */
+  public record AssetClassView(String asset, CryptoFiscal.AssetClass assetClass) {
+  }
+
+  /**
+   * The user's crypto tax rule; {@code set}: chosen by the user (else the Agenzia's reading); {@code agenzia}: that
+   * reading; {@code differsOnEmt}: crypto to e-money tokens is not taxable here, unlike that reading.
+   */
+  public record CryptoRuleView(boolean cryptoToEmt, boolean cryptoToOtherStable, boolean set, CryptoFiscal.Rule agenzia,
+                               boolean differsOnEmt, List<AssetClassView> assets) {
+  }
+
+  public record CryptoRuleRequest(Boolean cryptoToEmt, Boolean cryptoToOtherStable) {
+  }
+
+  /**
+   * The crypto disposals of a year of one kind of operation, taxable or not under the rule: how many, value, fiscal
+   * cost, and what they realised (or would have, when not taxable) as gains and losses.
+   */
+  public record OperationTotal(int year, CryptoFiscal.Operation operation, boolean taxable, int count, BigDecimal value,
+                               BigDecimal cost, BigDecimal gains, BigDecimal losses, BigDecimal net) {
   }
 
   /** a liability by hand: {@code paid} true with the day it was paid, false to keep it open */
@@ -74,11 +105,13 @@ public class Taxes {
   private final CategoryRepository categories;
   private final TaxRegimeRepository regimes;
   private final TaxLiabilityStateRepository states;
+  private final CryptoTaxRuleRepository cryptoRules;
   private final EntityManager em;
 
   public Taxes(Portfolio portfolio, BrokerTransactionRepository brokerTransactions, @Lazy Crypto crypto,
                CategoryRepository categories, TaxRegimeRepository regimes, TaxLiabilityStateRepository states,
-               EntityManager em) {
+               CryptoTaxRuleRepository cryptoRules, EntityManager em) {
+    this.cryptoRules = cryptoRules;
     this.portfolio = portfolio;
     this.brokerTransactions = brokerTransactions;
     this.crypto = crypto;
@@ -92,7 +125,88 @@ public class Taxes {
   public Overview overview(LocalDate today) {
     Crypto.Snapshot snapshot = crypto.snapshot();
     TaxRules.Ledger ledger = ledger(snapshot, today);
-    return new Overview(today, ledger.liabilities(), ledger.owedOn(today), regimeViews(snapshot), latent(snapshot, today));
+    CryptoFiscal.Rule rule = cryptoRule();
+    return new Overview(today, ledger.liabilities(), ledger.owedOn(today), regimeViews(snapshot), latent(snapshot, today),
+        cryptoRuleView(snapshot, rule), operations(fiscal(snapshot, rule, today).disposals()));
+  }
+
+  /** the crypto as the tax return sees it on {@code today}, under {@code rule} */
+  private static CryptoFiscal.Result fiscal(Crypto.Snapshot snapshot, CryptoFiscal.Rule rule, LocalDate today) {
+    return snapshot.movements().isEmpty() ? new CryptoFiscal.Result(List.of(), Map.of(), Map.of())
+        : CryptoFiscal.walk(snapshot.movements(), snapshot.prices(), rule, today);
+  }
+
+  /** the user's crypto tax rule; no setting: the Agenzia's reading */
+  @Transactional(readOnly = true)
+  public CryptoFiscal.Rule cryptoRule() {
+    return cryptoRules.findById(CryptoTaxRuleSetting.ID)
+        .map(r -> new CryptoFiscal.Rule(r.isCryptoToEmt(), r.isCryptoToOtherStable()))
+        .orElse(CryptoFiscal.Rule.AGENZIA);
+  }
+
+  @Transactional(readOnly = true)
+  public CryptoRuleView cryptoRuleView() {
+    return cryptoRuleView(crypto.snapshot(), cryptoRule());
+  }
+
+  /** the user's crypto tax rule set (both switches); 400 TAX_CRYPTO_RULE */
+  @Transactional
+  public CryptoRuleView setCryptoRule(CryptoRuleRequest request) {
+    if (request == null || request.cryptoToEmt() == null || request.cryptoToOtherStable() == null) {
+      throw Checks.bad("TAX_CRYPTO_RULE");
+    }
+    CryptoTaxRuleSetting s = cryptoRules.findById(CryptoTaxRuleSetting.ID).orElseGet(CryptoTaxRuleSetting::new);
+    s.setId(CryptoTaxRuleSetting.ID);
+    s.setCryptoToEmt(request.cryptoToEmt());
+    s.setCryptoToOtherStable(request.cryptoToOtherStable());
+    s.setUpdatedAt(Instant.now());
+    cryptoRules.save(s);
+    return cryptoRuleView(crypto.snapshot(), new CryptoFiscal.Rule(request.cryptoToEmt(), request.cryptoToOtherStable()));
+  }
+
+  private CryptoRuleView cryptoRuleView(Crypto.Snapshot snapshot, CryptoFiscal.Rule rule) {
+    List<AssetClassView> assets = new TreeSet<>(snapshot.movements().stream().map(CryptoMovement::getAsset)
+        .collect(Collectors.toSet())).stream().map(a -> new AssetClassView(a, CryptoFiscal.classOf(a))).toList();
+    return new CryptoRuleView(rule.cryptoToEmt(), rule.cryptoToOtherStable(),
+        cryptoRules.existsById(CryptoTaxRuleSetting.ID), CryptoFiscal.Rule.AGENZIA,
+        rule.cryptoToEmt() != CryptoFiscal.Rule.AGENZIA.cryptoToEmt(), assets);
+  }
+
+  private record OperationKey(int year, CryptoFiscal.Operation op, boolean taxable) {
+  }
+
+  /** the disposals by year (latest first) and kind of operation (taxable or not), from {@link TaxRules#FIRST_YEAR} */
+  static List<OperationTotal> operations(List<CryptoFiscal.Disposal> disposals) {
+    Map<OperationKey, List<CryptoFiscal.Disposal>> groups = new TreeMap<>(
+        Comparator.comparing(OperationKey::year, Comparator.reverseOrder()).thenComparing(OperationKey::op)
+            .thenComparing(OperationKey::taxable));
+    for (CryptoFiscal.Disposal d : disposals) {
+      if (d.day().getYear() >= TaxRules.FIRST_YEAR) {
+        groups.computeIfAbsent(new OperationKey(d.day().getYear(), d.operation(), d.taxable()), k -> new ArrayList<>())
+            .add(d);
+      }
+    }
+    List<OperationTotal> out = new ArrayList<>();
+    groups.forEach((k, list) -> {
+      BigDecimal value = BigDecimal.ZERO;
+      BigDecimal cost = BigDecimal.ZERO;
+      BigDecimal gains = BigDecimal.ZERO;
+      BigDecimal losses = BigDecimal.ZERO;
+      for (CryptoFiscal.Disposal d : list) {
+        value = value.add(d.value());
+        cost = cost.add(d.cost());
+        // what it realised, or would have realised if it were taxable
+        BigDecimal result = d.value().subtract(d.cost());
+        if (result.signum() > 0) {
+          gains = gains.add(result);
+        } else {
+          losses = losses.add(result);
+        }
+      }
+      out.add(new OperationTotal(k.year(), k.op(), k.taxable(), list.size(), value, cost, gains, losses,
+          gains.add(losses).setScale(2, RoundingMode.HALF_UP)));
+    });
+    return out;
   }
 
   /** the liabilities of {@code today} with what is owed on every day */
@@ -108,9 +222,9 @@ public class Taxes {
     for (Portfolio.Sale s : portfolio.sales()) {
       sales.add(new TaxRules.Sale(s.day(), BROKER, TaxRules.Category.SECURITIES, s.gain()));
     }
-    if (!snapshot.movements().isEmpty()) {
-      for (CryptoPortfolio.Sale s : CryptoPortfolio.sales(snapshot.movements(), snapshot.prices(), today)) {
-        sales.add(new TaxRules.Sale(s.day(), s.source(), TaxRules.Category.CRYPTO, s.gain()));
+    for (CryptoFiscal.Disposal d : fiscal(snapshot, cryptoRule(), today).disposals()) {
+      if (d.taxable()) {
+        sales.add(new TaxRules.Sale(d.day(), d.source(), TaxRules.Category.CRYPTO, d.gain()));
       }
     }
     if (sales.stream().noneMatch(s -> s.day().getYear() >= TaxRules.FIRST_YEAR)) {
@@ -128,14 +242,9 @@ public class Taxes {
     List<BigDecimal> gains = portfolio.unrealisedGains();
     BigDecimal securitiesGain = gains.stream().reduce(BigDecimal.ZERO, BigDecimal::add);
     BigDecimal securitiesTax = TaxRules.latentSecurities(gains);
-    BigDecimal cryptoGain = BigDecimal.ZERO;
-    if (!snapshot.movements().isEmpty()) {
-      for (CryptoPortfolio.Holding h : CryptoPortfolio.holdings(snapshot.movements(), snapshot.prices(), today)) {
-        if (h.unrealised() != null) {
-          cryptoGain = cryptoGain.add(h.unrealised());
-        }
-      }
-    }
+    // selling all of it for euro today: value less the fiscal cost
+    BigDecimal cryptoGain = snapshot.movements().isEmpty() ? BigDecimal.ZERO
+        : fiscal(snapshot, cryptoRule(), today).latentGain(snapshot.movements(), snapshot.prices(), today);
     BigDecimal cryptoTax = TaxRules.latentCrypto(cryptoGain, today.getYear());
     return new Latent(TaxRules.money(securitiesGain), securitiesTax, TaxRules.money(cryptoGain),
         TaxRules.rate(TaxRules.Category.CRYPTO, today.getYear()), cryptoTax, securitiesTax.add(cryptoTax));
