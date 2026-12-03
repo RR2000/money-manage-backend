@@ -55,7 +55,8 @@ public class DemoGuard extends OncePerRequestFilter {
       new Rule(null, "/api/account/oidc-link", NO_SSO),
       new Rule(HttpMethod.GET, "/api/instruments/preview", NO_PRICES),
       new Rule(HttpMethod.PUT, "/api/instruments/*/symbol", NO_PRICES),
-      new Rule(HttpMethod.POST, "/api/crypto/wallets/**", NO_WALLETS));
+      new Rule(HttpMethod.POST, "/api/crypto/wallets/**", NO_WALLETS),
+      new Rule(HttpMethod.GET, "/api/crypto/wallets/addresses/**", NO_WALLETS));
 
   private static final List<String> UPLOADS = List.of(
       "/api/banks/transactions/*/upload", "/api/brokers/transactions/upload", "/api/brokers/transactions/check",

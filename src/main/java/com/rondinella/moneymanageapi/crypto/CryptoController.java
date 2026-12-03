@@ -22,8 +22,8 @@ public class CryptoController {
   }
 
   @GetMapping
-  public Crypto.Overview overview() {
-    return crypto.overview(LocalDate.now(AccountPages.ZONE));
+  public Crypto.Overview overview(@RequestParam(required = false) Boolean defi) {
+    return crypto.overview(LocalDate.now(AccountPages.ZONE), defi);
   }
 
   @PostMapping(value = "/import", consumes = "multipart/form-data")

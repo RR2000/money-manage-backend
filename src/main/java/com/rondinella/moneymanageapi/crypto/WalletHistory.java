@@ -508,6 +508,7 @@ public class WalletHistory {
             "WALLETBAL:" + w.getId() + ":" + t.getRef()));
         rowOf.put(out.getLast(), t);
         out.getLast().setChainTx(t.getHash());
+        out.getLast().setCounterparty(t.getCounterparty() == null ? null : t.getCounterparty().toLowerCase(java.util.Locale.ROOT));
         continue;
       }
       if (t.getFeeWei() != null && t.getFeeWei().signum() > 0 && !rebuilt.contains("")) {
@@ -539,6 +540,7 @@ public class WalletHistory {
           "WALLETTX:" + w.getId() + ":" + t.getRef()));
       rowOf.put(out.getLast(), t);
       out.getLast().setChainTx(t.getHash());
+      out.getLast().setCounterparty(t.getCounterparty() == null ? null : t.getCounterparty().toLowerCase(java.util.Locale.ROOT));
     }
     swaps(out, rowOf);
     return consistent(out);

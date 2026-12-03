@@ -110,6 +110,83 @@ public class BscBalances {
     return d;
   }
 
+  /** whether an address has code: a contract (true) or a plain wallet (false) */
+  public boolean hasCode(String address) throws IOException {
+    if (!ADDRESS.matcher(address).matches()) {
+      throw new IllegalArgumentException("address");
+    }
+    String hex = result(transport.post(url, "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getCode\",\"params\":[\""
+        + address + "\",\"latest\"]}"));
+    if (hex == null) {
+      throw new RpcException("BAD_DATA", "no code result");
+    }
+    return hex.length() > 2 && !hex.matches("^0x0*$");
+  }
+
+  /** a text the contract gives with a call without arguments (name(), symbol()): an ABI string or a bytes32; null if none */
+  public String callText(String contract, String selector) {
+    try {
+      return text(result(transport.post(url, call(contract, selector))));
+    } catch (IOException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  /** an address the contract gives with a call without arguments (token0(), factory()); null if none */
+  public String callAddress(String contract, String selector) {
+    try {
+      String hex = result(transport.post(url, call(contract, selector)));
+      if (hex == null || hex.length() != 66) {
+        return null;
+      }
+      String a = "0x" + hex.substring(26).toLowerCase(Locale.ROOT);
+      return a.matches("^0x0{40}$") ? null : a;
+    } catch (IOException | RuntimeException e) {
+      return null;
+    }
+  }
+
+  /** the {@code result} of an answer as it is, null on an error (a call that reverts) */
+  static String result(String body) {
+    JsonNode node;
+    try {
+      node = JSON.readTree(body);
+    } catch (RuntimeException e) {
+      return null;
+    }
+    JsonNode error = node == null ? null : node.get("error");
+    JsonNode result = node == null ? null : node.get("result");
+    return (error != null && !error.isNull()) || result == null || !result.isString() ? null : result.asString();
+  }
+
+  /** an ABI-encoded string (offset, length, bytes) or a bytes32 padded with zeros, as printable text; null if neither */
+  static String text(String hex) {
+    if (hex == null || !hex.startsWith("0x") || hex.length() < 66) {
+      return null;
+    }
+    String body = hex.substring(2);
+    byte[] bytes;
+    try {
+      if (body.length() >= 128 && new BigInteger(body.substring(0, 64), 16).intValue() == 32) {
+        int length = new BigInteger(body.substring(64, 128), 16).intValue();
+        if (length < 0 || length > 200 || 128 + length * 2 > body.length()) {
+          return null;
+        }
+        bytes = java.util.HexFormat.of().parseHex(body.substring(128, 128 + length * 2));
+      } else {
+        String word = body.substring(0, 64).replaceAll("(00)+$", "");
+        if (word.length() % 2 != 0) {
+          word = word + "0";
+        }
+        bytes = java.util.HexFormat.of().parseHex(word);
+      }
+    } catch (RuntimeException e) {
+      return null;
+    }
+    String t = new String(bytes, java.nio.charset.StandardCharsets.UTF_8).replaceAll("[\\p{Cntrl}\\uFFFD]", "").strip();
+    return t.isEmpty() ? null : t.length() > 100 ? t.substring(0, 100) : t;
+  }
+
   // ---- requests and answers, without the network
 
   static String getBalance(String address) {

@@ -148,4 +148,29 @@ public class BscBalancesTests {
     assertThrows(IllegalArgumentException.class, () -> BscBalances.parseTokens("USDT=0x123"));
     assertThrows(IllegalArgumentException.class, () -> BscBalances.parseTokens("BNB=0x" + "a".repeat(40)));
   }
+
+  @Test
+  void theTextAContractGivesAsAStringOrABytes32() {
+    // "Tether USD" as an ABI string: offset 32, length 10, the bytes
+    String abi = "0x" + "0".repeat(62) + "20" + "0".repeat(62) + "0a" + "5465746865722055534400" + "0".repeat(42);
+    assertEquals("Tether USD", BscBalances.text(abi));
+    // "MKR" as a bytes32 padded with zeros
+    assertEquals("MKR", BscBalances.text("0x4d4b52" + "0".repeat(58)));
+    assertEquals(null, BscBalances.text("0x"));
+    assertEquals(null, BscBalances.result("{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":-32000,\"message\":\"execution reverted\"}}"));
+  }
+
+  @Test
+  void whatKindOfContract() {
+    CryptoAddress pair = new CryptoAddress();
+    pair.setToken0("0x" + "1".repeat(40));
+    pair.setToken1("0x" + "2".repeat(40));
+    assertEquals(CryptoAddress.Kind.LP, CryptoAddresses.kind(pair, null, null));
+    CryptoAddress router = new CryptoAddress();
+    assertEquals(CryptoAddress.Kind.ROUTER, CryptoAddresses.kind(router, "0x" + "3".repeat(40), "0x" + "4".repeat(40)));
+    CryptoAddress token = new CryptoAddress();
+    token.setSymbol("CAKE");
+    assertEquals(CryptoAddress.Kind.TOKEN, CryptoAddresses.kind(token, null, null));
+    assertEquals(CryptoAddress.Kind.CONTRACT, CryptoAddresses.kind(new CryptoAddress(), null, null));
+  }
 }

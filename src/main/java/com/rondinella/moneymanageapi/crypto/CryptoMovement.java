@@ -60,4 +60,10 @@ public class CryptoMovement {
   /** a wallet movement: the hash of its chain transaction (not stored), to pair a transfer between two wallets */
   @jakarta.persistence.Transient
   String chainTx;
+  /** a wallet movement: the address on the other side (not stored) */
+  @jakarta.persistence.Transient
+  String counterparty;
+  /** a wallet movement into or out of a DeFi position: the contract ({@link DefiPositions}, not stored) */
+  @jakarta.persistence.Transient
+  String position;
 }

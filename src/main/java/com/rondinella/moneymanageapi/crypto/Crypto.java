@@ -39,7 +39,8 @@ public class Crypto {
 
   public record Overview(String currency, LocalDate today, CryptoPortfolio.Totals totals,
                          List<CryptoPortfolio.Holding> holdings, List<Point> history, List<String> sources,
-                         CryptoPrices.Status prices, List<CryptoPortfolio.Account> accounts) {
+                         CryptoPrices.Status prices, List<CryptoPortfolio.Account> accounts,
+                         List<DefiPositions.Position> defi) {
   }
 
   /** what a file has: rows by kind, how many are there already and how many are new; the span of the new ones */
@@ -77,9 +78,15 @@ public class Crypto {
   /** the stored movements, and the readings of the watch-only wallets as movements of their own sources */
   @Transactional(readOnly = true)
   public Snapshot snapshot() {
+    return snapshot(wallets.defiByDefault());
+  }
+
+  /** the same, the wallets' DeFi positions apart ({@code defi}) or not */
+  @Transactional(readOnly = true)
+  public Snapshot snapshot(boolean defi) {
     List<CryptoMovement> all = new ArrayList<>(movements.findAll());
     Set<String> exchangeAssets = all.stream().map(CryptoMovement::getAsset).collect(Collectors.toSet());
-    all.addAll(wallets.movements(all));
+    all.addAll(wallets.movements(all, defi));
     Set<String> assets = all.stream().map(CryptoMovement::getAsset).collect(Collectors.toSet());
     // the aliases of the wallet tokens (BTCB as BTC, WBNB as BNB) and the quotes of the own swaps
     assets.addAll(WalletPrices.ALIASES.values());
@@ -98,8 +105,15 @@ public class Crypto {
    */
   @Transactional(readOnly = true)
   public TokenPerformance.Result walletPerformance(LocalDate today) {
-    TokenPerformance.Result r = wallets.performance(today);
-    Snapshot s = snapshot();
+    return walletPerformance(today, null);
+  }
+
+  /** the same; {@code defi}: the DeFi positions apart or not (null: as the server is set) */
+  @Transactional(readOnly = true)
+  public TokenPerformance.Result walletPerformance(LocalDate today, Boolean defi) {
+    boolean d = defi == null ? wallets.defiByDefault() : defi;
+    TokenPerformance.Result r = wallets.performance(today, d);
+    Snapshot s = snapshot(d);
     Map<String, BigDecimal> byAsset = new HashMap<>();
     for (CryptoPortfolio.Sale sale : CryptoPortfolio.sales(s.movements(), s.prices(), today)) {
       if (sale.source().startsWith(BscBalances.CHAIN + " ")) {
@@ -117,7 +131,13 @@ public class Crypto {
 
   @Transactional(readOnly = true)
   public Overview overview(LocalDate today) {
-    Snapshot s = snapshot();
+    return overview(today, null);
+  }
+
+  /** the same; {@code defi}: the DeFi positions apart or not (null: as the server is set) */
+  @Transactional(readOnly = true)
+  public Overview overview(LocalDate today, Boolean defi) {
+    Snapshot s = snapshot(defi == null ? wallets.defiByDefault() : defi);
     List<CryptoPortfolio.Holding> holdings = CryptoPortfolio.holdings(s.movements(), s.prices(), today);
     List<Point> history = new ArrayList<>();
     LocalDate first = s.firstDay();
@@ -128,9 +148,17 @@ public class Crypto {
       }
     }
     List<String> sources = s.movements().stream().map(CryptoMovement::getSource).distinct().sorted().toList();
+    Map<String, CryptoAddress> book = wallets.addressBook();
+    List<DefiPositions.Position> positions = CryptoPortfolio.positions(s.movements(), s.prices(), today).stream()
+        .map(p -> {
+          CryptoAddress a = book.get(p.contract());
+          return a == null ? p : new DefiPositions.Position(p.contract(), a.getKind() == null ? null : a.getKind().name(),
+              a.getName(), a.getSymbol(), p.first(), p.last(), p.cost(), p.returned(), p.realised(), p.state(),
+              p.assetsIn(), p.assetsOut(), p.sends(), p.returns());
+        }).toList();
     return new Overview("EUR", today, CryptoPortfolio.totals(s.movements(), s.prices(), holdings, today), holdings, history, sources,
         prices.status(),
-        CryptoPortfolio.accounts(s.movements(), s.prices(), today));
+        CryptoPortfolio.accounts(s.movements(), s.prices(), today), positions);
   }
 
   /** the file of {@code source} merged in: a dry run (the default) only counts; otherwise the new rows are added */

@@ -21,10 +21,37 @@ public class CryptoWalletsController {
 
   private final CryptoWallets wallets;
   private final Crypto crypto;
+  private final CryptoAddresses addresses;
 
-  public CryptoWalletsController(CryptoWallets wallets, Crypto crypto) {
+  public CryptoWalletsController(CryptoWallets wallets, Crypto crypto, CryptoAddresses addresses) {
     this.wallets = wallets;
     this.crypto = crypto;
+    this.addresses = addresses;
+  }
+
+  /** the transfers of the wallets with their counterparties (filters: days, counterparty, transaction, asset) */
+  @GetMapping("/transfers")
+  public java.util.List<CryptoAddresses.TransferView> transfers(
+      @org.springframework.web.bind.annotation.RequestParam(required = false) java.time.LocalDate from,
+      @org.springframework.web.bind.annotation.RequestParam(required = false) java.time.LocalDate to,
+      @org.springframework.web.bind.annotation.RequestParam(required = false) String counterparty,
+      @org.springframework.web.bind.annotation.RequestParam(required = false) String hash,
+      @org.springframework.web.bind.annotation.RequestParam(required = false) String asset) {
+    return addresses.transfers(from, to, counterparty, hash, asset);
+  }
+
+  /** the counterparties not known yet looked up on the chain, {@code max} at a time (ask again while some are left) */
+  @PostMapping("/addresses/check")
+  public CryptoAddresses.Check checkAddresses(
+      @org.springframework.web.bind.annotation.RequestParam(defaultValue = "100") int max) {
+    return addresses.ensure(max);
+  }
+
+  /** what an address is: a wallet or a contract, and which */
+  @GetMapping("/addresses/{address}")
+  public CryptoAddresses.View address(@PathVariable String address,
+                                      @org.springframework.web.bind.annotation.RequestParam(defaultValue = "false") boolean refresh) {
+    return addresses.view(address, refresh);
   }
 
   @GetMapping
@@ -50,8 +77,9 @@ public class CryptoWalletsController {
 
   /** what the user made on each token of the wallets, winners first, and the money in and out of the wallets */
   @GetMapping("/performance")
-  public TokenPerformance.Result performance() {
-    return crypto.walletPerformance(CryptoWallets.today());
+  public TokenPerformance.Result performance(
+      @org.springframework.web.bind.annotation.RequestParam(required = false) Boolean defi) {
+    return crypto.walletPerformance(CryptoWallets.today(), defi);
   }
 
   /** the history of every wallet read now, in the background */
