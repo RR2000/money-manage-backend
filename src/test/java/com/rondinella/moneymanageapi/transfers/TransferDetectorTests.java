@@ -65,6 +65,17 @@ class TransferDetectorTests {
   }
 
   @Test
+  void theInterestOfASavingsPocketIsIncomeItsDepositsAreTransfers() {
+    long deposit = add("Deposito", "2025-07-08", "Deposit to 'Instant Access Savings'", "11500");
+    long withdrawal = add("Deposito", "2025-07-10", "Withdrawal from 'Instant Access Savings'", "-1000");
+    long interest = add("Deposito", "2025-07-09", "Net Interest Paid to 'Instant Access Savings' for Jul 9, 2025", "0.35");
+    TransferDetector.Result r = detect();
+    is(r, deposit, TransferKind.OWN, TransferReason.SAVINGS);
+    is(r, withdrawal, TransferKind.OWN, TransferReason.SAVINGS);
+    spending(r, interest);
+  }
+
+  @Test
   void ownAccountsSavingsBrokersAndTheUserHimself() {
     // between the two accounts, same day and a day apart: pairs, and the name on both sides is the user's
     long sentOut = add(REV, "2026-08-15", "Sent from Revolut To Mario Esempio", "-100");

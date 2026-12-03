@@ -36,6 +36,8 @@ import java.util.regex.Pattern;
 public final class RevolutMerge {
 
   public static final int DAYS = 2;
+  /** the product of the rows of a savings statement (it has no section title) */
+  public static final String SAVINGS_PRODUCT = "Instant Access Savings (EUR)";
   private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
   /** a row of the statement; {@code balance}: of the product after the row, null when the file has none */
@@ -57,6 +59,9 @@ public final class RevolutMerge {
 
   /**
    * The rows of the file: the plain export (one table, columns Product, Started Date, Completed Date, State...), or
+   * the savings statement of a savings account (no title; "Date, Description, Gross Interest Rate Earned, Money in,
+   * Money out, Balance", the header maybe twice, amounts like "€11,500.00" or, read with the wrong encoding,
+   * "â‚¬11,500.00"): product {@link #SAVINGS_PRODUCT}; or
    * the consolidated statement with sections (a title such as "Personal Account (EUR)" or "Bills (EUR)", then
    * "Date, Description, Category, Money in/out, Balance, ..., Fees"; the interest of a savings account: "Date,
    * Description, Gross rate, ..., Net interest", with days as 7/9/25): there each section is a product named by its
@@ -74,6 +79,12 @@ public final class RevolutMerge {
       return List.of();
     }
     boolean plain = Arrays.stream(lines.getFirst()).anyMatch(h -> h.strip().replace("﻿", "").equals("Started Date"));
+    // the header line of a savings statement: "Date" with the BOM, or read with the wrong encoding ("ï»¿Date")
+    for (String[] l : lines) {
+      if (l.length > 0) {
+        l[0] = l[0].replace("﻿", "").replace("ï»¿", "");
+      }
+    }
     return plain ? plain(csv) : sections(lines);
   }
 
@@ -96,6 +107,11 @@ public final class RevolutMerge {
       }
       if (first.equals("Date")) {
         header = r;
+        // a savings statement has no section title: its product, in euro
+        if (title == null && Arrays.stream(r).anyMatch(h -> h.strip().equals("Gross Interest Rate Earned"))) {
+          title = SAVINGS_PRODUCT;
+          currency = "EUR";
+        }
         continue;
       }
       LocalDate day = statementDay(first);
@@ -116,6 +132,17 @@ public final class RevolutMerge {
       String amount = column(r, header, "Money in/out", currency);
       if (amount == null) {
         amount = column(r, header, "Net interest", currency);
+      }
+      if (amount == null) {
+        // the savings statement: money in and money out apart
+        String in = column(r, header, "Money in", currency);
+        String outText = column(r, header, "Money out", currency);
+        boolean hasIn = in != null && !in.isBlank();
+        boolean hasOut = outText != null && !outText.isBlank();
+        if (hasIn || hasOut) {
+          amount = (hasIn ? money(in) : BigDecimal.ZERO).subtract(hasOut ? money(outText).abs() : BigDecimal.ZERO)
+              .toPlainString();
+        }
       }
       String fee = column(r, header, "Fees", currency);
       if (amount == null) {
@@ -154,7 +181,7 @@ public final class RevolutMerge {
       if (any == null) {
         any = v;
       }
-      if (currency != null && (v.contains(currency) || ("EUR".equals(currency) && v.contains("€")))) {
+      if (currency != null && (v.contains(currency) || ("EUR".equals(currency) && (v.contains("€") || v.contains("â‚¬"))))) {
         return v;
       }
     }
@@ -242,7 +269,7 @@ public final class RevolutMerge {
       List<long[]> list = new ArrayList<>();
       for (Existing e : existing) {
         if (same(r, e)) {
-          int s = score(r.description(), e.description());
+          int s = score(r.description(), e.description()) * 10 + (DAYS - days(r, e));
           list.add(new long[] {e.id(), s});
           int prev = bestFor.getOrDefault(e.id(), -1);
           if (s > prev) {
@@ -299,6 +326,17 @@ public final class RevolutMerge {
       }
     }
     return false;
+  }
+
+  /** the calendar days between a row and a movement (the closer of its started and completed day) */
+  private static int days(Row r, Existing e) {
+    int best = Integer.MAX_VALUE;
+    for (LocalDateTime t : Arrays.asList(r.started(), r.completed())) {
+      if (t != null) {
+        best = (int) Math.min(best, Math.abs(ChronoUnit.DAYS.between(t.toLocalDate(), e.datetime().toLocalDate())));
+      }
+    }
+    return Math.min(best, DAYS);
   }
 
   /** words (3 letters or more) the two descriptions have in common */

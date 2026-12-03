@@ -25,6 +25,21 @@ class DerivedTimelineTests {
   }
 
   @Test
+  void fromItsStatementTheAccountIsTheStatement() {
+    // the estimate until July 7, then the statement (its rows are the account's own, kind null): no correction and no
+    // estimated interest from the statement's first day; the running balance brought to the statement's opening
+    List<DerivedAccounts.Row> out = DerivedAccounts.timeline(List.of(
+            row("2025-06-01T00:00:00", "300", DerivedKind.OPENING),
+            new DerivedAccounts.Row(LocalDateTime.parse("2025-07-08T12:00:00"), new BigDecimal("11500"), null, "Deposit", null),
+            new DerivedAccounts.Row(LocalDateTime.parse("2025-07-09T12:00:00"), new BigDecimal("0.35"), null, "Interest", null)),
+        List.of(real("2025-07-20", "99999")), new BigDecimal("2.4"), LocalDate.parse("2025-09-15"),
+        LocalDate.parse("2025-07-08"), BigDecimal.ZERO);
+    // June: the opening and its estimated interest (300 * 2.4 / 1200 = 0.60); July 8: back to the statement's 0
+    assertEquals(List.of("OPENING 300", "INTEREST 0.6", "CORRECTION -300.6", "null 11500", "null 0.35"),
+        out.stream().map(x -> x.kind() + " " + x.amount().stripTrailingZeros().toPlainString()).toList());
+  }
+
+  @Test
   void interestAtTheEndOfEveryCompleteMonth() {
     List<DerivedAccounts.Row> out = DerivedAccounts.timeline(List.of(
             row("2026-01-01T00:00:00", "1000", DerivedKind.OPENING),

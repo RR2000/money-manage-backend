@@ -29,4 +29,11 @@ public class DerivedAccount {
   BigDecimal openingBalance;
   LocalDate openingDate;
   String currency;
+  /**
+   * the first day covered by the account's own statement (imported): from that day the rows are the statement's, the
+   * estimate (mirrors, opening, corrections, estimated interest) stops; null: no statement
+   */
+  LocalDate statementFrom;
+  /** the balance before the statement's first row, as the statement says */
+  BigDecimal statementOpening;
 }
