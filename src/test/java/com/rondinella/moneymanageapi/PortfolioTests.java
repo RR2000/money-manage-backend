@@ -207,6 +207,61 @@ class PortfolioTests {
   }
 
   @Test
+  void aProductChangeAndAMergerMoveUnitsAndCostWithoutASale() throws Exception {
+    String auth = register(false);
+    String etf = isin("IE");
+    String old = isin("FR");
+    String merged = isin("LU");
+    // the broker renames the ETF (out and in on the same ISIN) and merges the old fund into a new one (100 -> 25 units),
+    // both as rows with no time, no fee, no order, worth the same
+    String csv = "Data,Ora,Prodotto,ISIN,Quantità,Quotazione,,Commissioni di\n"
+        + day(300) + ",10:00,ETF VECCHIO NOME," + etf + ",10,100,EUR,-2\n"
+        + day(250) + ",10:00,FONDO VECCHIO," + old + ",100,20,EUR,-1\n"
+        + day(200) + ",00:00,ETF VECCHIO NOME," + etf + ",-10,150,EUR,0\n"
+        + day(200) + ",00:00,ETF NUOVO NOME," + etf + ",10,150,EUR,0\n"
+        + day(150) + ",00:00,FONDO VECCHIO," + old + ",-100,22,EUR,0\n"
+        + day(150) + ",00:00,FONDO NUOVO," + merged + ",25,88,EUR,0\n";
+    mvc.perform(post("/api/brokers/transactions/upload").header("Authorization", auth)
+        .contentType("text/csv;charset=UTF-8").content(csv.getBytes(StandardCharsets.UTF_8))).andExpect(status().isCreated());
+    mvc.perform(post("/api/instruments/{isin}/prices", etf).header("Authorization", auth).contentType("text/csv")
+        .content(today().minusDays(2) + ",160\n")).andExpect(status().isOk());
+    mvc.perform(post("/api/instruments/{isin}/prices", merged).header("Authorization", auth).contentType("text/csv")
+        .content(today().minusDays(2) + ",90\n")).andExpect(status().isOk());
+    mvc.perform(post("/api/instruments/{isin}/prices", old).header("Authorization", auth).contentType("text/csv")
+        .content(today().minusDays(160) + ",22\n")).andExpect(status().isOk());
+
+    JsonNode answer = investments(auth);
+    JsonNode positions = answer.get("positions");
+    assertEquals(2, positions.size(), "the old fund is closed");
+    assertEquals(1, answer.get("closed").asInt());
+    JsonNode renamed = positions.get(0).get("isin").asString().equals(etf) ? positions.get(0) : positions.get(1);
+    JsonNode fund = renamed == positions.get(0) ? positions.get(1) : positions.get(0);
+    same("10", renamed.get("quantity"));
+    same("1002.00", renamed.get("invested"));
+    same("100.2", renamed.get("averagePrice"));
+    same("0.00", renamed.get("realized"));
+    same("25", fund.get("quantity"));
+    // the cost of the old fund (100 * 20 + 1), carried
+    same("2001.00", fund.get("invested"));
+    same("0.00", fund.get("realized"));
+    JsonNode totals = answer.get("totals");
+    same("0.00", totals.get("realized"));
+    same("0.00", totals.get("sold"));
+    same("3003.00", totals.get("bought"));
+    same("3.00", totals.get("fees"));
+    // no money moved: the money put in is the two purchases
+    JsonNode last = answer.get("history").get(answer.get("history").size() - 1);
+    same("3003.00", last.get("invested"));
+
+    // what the review says: two conversions, no sale
+    JsonNode review = JSON.readTree(mvc.perform(get("/api/brokers/transactions/review").header("Authorization", auth))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    assertEquals(2, review.get("conversions").size());
+    assertEquals(0, review.get("sales").size());
+    assertEquals(0, review.get("copies").size());
+  }
+
+  @Test
   void targetsAreSavedCheckedAndComparedWithThePortfolio() throws Exception {
     String auth = register(false);
     String etf = handMade(auth);

@@ -3,6 +3,7 @@ package com.rondinella.moneymanageapi.investments;
 import com.rondinella.moneymanageapi.inflation.Inflation;
 
 import com.rondinella.moneymanageapi.brokertransactions.BrokerTransaction;
+import com.rondinella.moneymanageapi.brokertransactions.Conversions;
 import com.rondinella.moneymanageapi.brokertransactions.BrokerTransactionRepository;
 import com.rondinella.moneymanageapi.networth.NetWorth;
 import com.rondinella.moneymanageapi.stocks.Instruments;
@@ -42,6 +43,8 @@ import java.util.TreeSet;
  *   losses of a fund do not offset the gains of another).</li>
  *   <li>Returns: see {@link Returns}. The money-weighted one (XIRR) takes every purchase and sale with its fees as a
  *   flow and today's worth as the last one; the time-weighted one chains the months.</li>
+ *   <li>Conversions ({@link Conversions}): a product change, a merger or a new ISIN that the broker writes as a row out
+ *   and a row in moves the units and their cost to the new line; no sale, no realised gain, no tax, no flow.</li>
  *   <li>Only euro: a position whose trades or prices are in another currency is flagged and left out of totals,
  *   returns, allocation and history (nothing is converted); so is one without any price.</li>
  * </ul>
@@ -169,8 +172,9 @@ public class Portfolio {
     int excludedCount = 0;
     int withoutPrice = 0;
     int closed = 0;
+    Map<String, Book> all = books(isins);
     for (String isin : isins) {
-      Book book = book(transactions.findByIsinOrderByDatetime(isin));
+      Book book = all.get(isin);
       Instruments.View view = instruments.view(isin);
       String quote = view.quoteCurrency();
       String currency = !CURRENCY.equals(book.currency) ? book.currency
@@ -247,8 +251,7 @@ public class Portfolio {
   @Transactional(readOnly = true)
   public List<Sale> sales() {
     List<Sale> out = new ArrayList<>();
-    for (String isin : transactions.findDistinctIsin()) {
-      Book book = book(transactions.findByIsinOrderByDatetime(isin));
+    for (Book book : books(transactions.findDistinctIsin()).values()) {
       if (CURRENCY.equals(book.currency)) {
         out.addAll(book.sales);
       }
@@ -264,8 +267,9 @@ public class Portfolio {
   @Transactional(readOnly = true)
   public List<BigDecimal> unrealisedGains() {
     List<BigDecimal> out = new ArrayList<>();
-    for (String isin : transactions.findDistinctIsin()) {
-      Book book = book(transactions.findByIsinOrderByDatetime(isin));
+    Map<String, Book> all = books(transactions.findDistinctIsin());
+    for (String isin : all.keySet()) {
+      Book book = all.get(isin);
       if (!book.held() || !CURRENCY.equals(book.currency)) {
         continue;
       }
@@ -279,13 +283,80 @@ public class Portfolio {
     return out;
   }
 
-  /** The trades of one ISIN, oldest first, by weighted average cost. */
-  private static Book book(List<BrokerTransaction> trades) {
+  /** the units held of every ISIN (with the conversions), as the investments page counts them */
+  @Transactional(readOnly = true)
+  public Map<String, BigDecimal> units() {
+    Map<String, BigDecimal> out = new LinkedHashMap<>();
+    books(transactions.findDistinctIsin()).forEach((isin, book) -> out.put(isin, book.quantity.stripTrailingZeros()));
+    return out;
+  }
+
+  /** the conversions among the trades: which rows go out, which come in (and from which row out), the cost carried */
+  private record Conv(Set<Long> out, Map<Long, Long> inFrom, Map<Long, BigDecimal> carried) {
+  }
+
+  /**
+   * The books of these ISINs. A conversion into another ISIN takes the cost its row out had in its own book: the books
+   * are worked out again until every cost carried is known (a chain of conversions needs one more round each).
+   */
+  private Map<String, Book> books(List<String> isins) {
+    Map<String, List<BrokerTransaction>> trades = new LinkedHashMap<>();
+    List<BrokerTransaction> every = new ArrayList<>();
+    for (String isin : isins) {
+      List<BrokerTransaction> list = transactions.findByIsinOrderByDatetime(isin);
+      trades.put(isin, list);
+      every.addAll(list);
+    }
+    Conv conv = new Conv(new HashSet<>(), new HashMap<>(), new HashMap<>());
+    for (Conversions.Pair p : Conversions.find(every)) {
+      conv.out().add(p.out().getId());
+      conv.inFrom().put(p.in().getId(), p.out().getId());
+    }
+    Map<String, Book> books = new LinkedHashMap<>();
+    int known = -1;
+    for (int round = 0; round <= conv.out().size() && known != conv.carried().size(); round++) {
+      known = conv.carried().size();
+      for (Map.Entry<String, List<BrokerTransaction>> e : trades.entrySet()) {
+        books.put(e.getKey(), book(e.getValue(), conv));
+      }
+    }
+    return books;
+  }
+
+  /** The trades of one ISIN, oldest first, by weighted average cost; the conversions move units and cost only. */
+  private static Book book(List<BrokerTransaction> trades, Conv conv) {
     Book book = new Book();
     for (BrokerTransaction t : trades) {
       BigDecimal q = t.getQuantity();
       BigDecimal price = t.getStockPrice();
       if (q == null || price == null || q.signum() == 0) {
+        continue;
+      }
+      LocalDate when = t.getDatetime().toLocalDateTime().toLocalDate();
+      if (conv.out().contains(t.getId()) || conv.inFrom().containsKey(t.getId())) {
+        // a conversion: the units and their cost leave this line (or arrive from the old one), nothing else
+        if (q.signum() < 0) {
+          BigDecimal moved = q.negate();
+          BigDecimal basis = !book.held() ? BigDecimal.ZERO
+              : moved.compareTo(book.quantity) >= 0 ? book.cost
+              : book.cost.multiply(moved).divide(book.quantity, 10, RoundingMode.HALF_UP);
+          book.cost = book.cost.subtract(basis);
+          book.quantity = book.quantity.subtract(moved);
+          if (!book.held()) {
+            book.cost = BigDecimal.ZERO;
+          }
+          book.netIn = book.netIn.subtract(basis);
+          conv.carried().put(t.getId(), basis);
+        } else {
+          BigDecimal carried = conv.carried().get(conv.inFrom().get(t.getId()));
+          BigDecimal cost = carried != null ? carried : q.multiply(price);
+          book.cost = book.cost.add(cost);
+          book.quantity = book.quantity.add(q);
+          book.netIn = book.netIn.add(cost);
+        }
+        book.quantityByDay.put(when, book.quantity);
+        book.netInByDay.put(when, book.netIn);
+        book.tradePrice.put(when, price);
         continue;
       }
       if (t.getCurrency() != null && !CURRENCY.equalsIgnoreCase(t.getCurrency())) {
