@@ -126,4 +126,43 @@ class RevolutMergeTests {
     assertEquals(0, new BigDecimal("0.35").compareTo(rows.getFirst().amount()), "the net interest");
     assertEquals(LocalDateTime.of(2026, 11, 30, 12, 0), rows.get(1).completed());
   }
+
+  /** a made-up savings statement as Revolut exports it: the header twice, money in and out apart, thousands with commas */
+  static final String SAVINGS = String.join("\n",
+      "\uFEFFDate,Description,Gross Interest Rate Earned,Money in,Money out,Balance",
+      "",
+      "Date,Description,Gross Interest Rate Earned,Money in,Money out,Balance",
+      "\"Jul 8, 2025\",Deposit to 'Savings Esempio',,\"€11,500.00\",,\"€11,500.00\"",
+      "\"Jul 9, 2025\",\"Net Interest Paid to 'Savings Esempio' for Jul 9, 2025\",1.50%,€0.35,,\"€11,500.35\"",
+      "\"Jul 10, 2025\",\"Net Interest Paid to 'Savings Esempio' for Jul 10, 2025\",1.50%,€0.35,,\"€11,500.70\"",
+      "\"Jul 10, 2025\",Withdrawal from 'Savings Esempio',,,\"€1,000.00\",\"€10,500.70\"");
+
+  @Test
+  void aSavingsStatement() throws Exception {
+    List<RevolutMerge.Row> rows = RevolutMerge.parse(SAVINGS);
+    assertEquals(4, rows.size());
+    assertEquals(RevolutMerge.SAVINGS_PRODUCT, rows.getFirst().product());
+    assertEquals(0, new BigDecimal("11500.00").compareTo(rows.getFirst().amount()));
+    assertEquals(0, new BigDecimal("-1000.00").compareTo(rows.get(3).amount()), "money out");
+    assertEquals(0, new BigDecimal("10500.70").compareTo(rows.get(3).balance()));
+    assertEquals(LocalDateTime.of(2025, 7, 9, 12, 0), rows.get(1).completed());
+    // the same file read with the wrong encoding: the euro sign as "â‚¬", the BOM as "ï»¿"
+    List<RevolutMerge.Row> wrong = RevolutMerge.parse(SAVINGS.replace("€", "â‚¬").replace("\uFEFF", "ï»¿"));
+    assertEquals(4, wrong.size());
+    assertEquals(0, new BigDecimal("11500.35").compareTo(wrong.get(1).balance()));
+  }
+
+  @Test
+  void theSameInterestOnTwoDaysGoesToTheSameDay() throws Exception {
+    // the account has the interest of both days already: each row is its own day's, nothing new, nothing ambiguous
+    List<RevolutMerge.Row> rows = RevolutMerge.parse(SAVINGS);
+    List<RevolutMerge.Existing> existing = List.of(
+        new RevolutMerge.Existing(20, LocalDateTime.parse("2025-07-09T12:00:00"), "Net Interest Paid to 'Savings Esempio'", new BigDecimal("0.35"), "EUR"),
+        new RevolutMerge.Existing(21, LocalDateTime.parse("2025-07-10T12:00:00"), "Net Interest Paid to 'Savings Esempio'", new BigDecimal("0.35"), "EUR"));
+    RevolutMerge.Plan plan = RevolutMerge.plan(rows, existing, RevolutMerge.SAVINGS_PRODUCT);
+    assertEquals(20L, plan.matched().get(rows.get(1)));
+    assertEquals(21L, plan.matched().get(rows.get(2)));
+    assertEquals(List.of(rows.get(0), rows.get(3)), plan.fresh());
+    assertEquals(List.of(), plan.ambiguous());
+  }
 }

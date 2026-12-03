@@ -79,6 +79,8 @@ public final class TransferDetector {
       + "traderepublic|directa sim|interactive brokers|ibkr|xtb|etoro|moneyfarm|freedom24|trading ?212|saxo bank|"
       + "lightyear|bitpanda|justetf|fineco ?bank)\\b");
   // a pocket or vault, a money box ("EUR MB:<id>"), or a bare currency: money back from a named pocket ("Car To EUR")
+  /** interest paid by a savings pocket: income, not a transfer, though its text names the pocket */
+  private static final Pattern INTEREST = Pattern.compile("\\binterest (paid|earned)\\b");
   private static final Pattern POCKETS = Pattern.compile("\\b(savings|pocket|vault|salvadanaio)\\b|^[a-z]{3} mb:|^[a-z]{3}$");
 
   private TransferDetector() {
@@ -106,7 +108,7 @@ public final class TransferDetector {
         out.put(r.id(), new Decision(TransferKind.OWN, TransferReason.DERIVED, null));
       } else if (BROKERS.matcher(cp != null ? cp : normalize(r.description())).find()) {
         out.put(r.id(), new Decision(TransferKind.INVESTMENT, TransferReason.BROKER, null));
-      } else if (cp != null && POCKETS.matcher(cp).find()) {
+      } else if (cp != null && POCKETS.matcher(cp).find() && !INTEREST.matcher(normalize(r.description())).find()) {
         out.put(r.id(), new Decision(TransferKind.OWN, TransferReason.SAVINGS, null));
       } else {
         out.put(r.id(), NONE);

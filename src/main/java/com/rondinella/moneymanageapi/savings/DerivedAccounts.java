@@ -43,6 +43,10 @@ import java.util.Objects;
  *   <li>Rows of the account itself (not derived, e.g. the real interest merged from a statement) stay as they are and
  *   count in the balance, the corrections and the estimated interest.</li>
  * </ul>
+ * <li>When the account's own statement is imported ({@link #statementImported}) the estimate stops on the statement's
+ * first day: no mirrors, opening, corrections or estimated interest from that day; the running balance is brought to the
+ * statement's balance before its first row; the statement's rows make the rest. Its transfers are still the source's
+ * own-account transfers.</li>
  * Every row of the derived account (source DERIVED) is written again from scratch at each rebuild: after a change of
  * the account and whenever the source account's balances are rebuilt (import, bank sync: {@link AccountBalancesChanged}).
  */
@@ -174,6 +178,32 @@ public class DerivedAccounts {
     return view(d);
   }
 
+  /**
+   * The account's own statement was imported, from {@code from}, with {@code opening} the balance before its first row:
+   * the estimate stops on that day (an earlier statement moves the day back). Nothing when no derived account has that
+   * name. Whether one was.
+   */
+  @Transactional
+  public boolean statementImported(String account, LocalDate from, BigDecimal opening) {
+    DerivedAccount d = accounts.findAll().stream().filter(x -> x.getName().equals(account)).findFirst().orElse(null);
+    if (d == null || from == null) {
+      return false;
+    }
+    if (d.getStatementFrom() == null || from.isBefore(d.getStatementFrom())) {
+      d.setStatementFrom(from);
+      d.setStatementOpening(opening);
+      accounts.save(d);
+    }
+    rebuild(d);
+    transfers.detect();
+    return true;
+  }
+
+  /** the derived account with this name, if any (its estimate and whether a statement replaced part of it) */
+  public java.util.Optional<DerivedAccount> byName(String account) {
+    return accounts.findAll().stream().filter(x -> x.getName().equals(account)).findFirst();
+  }
+
   /** The source account's movements changed: its derived accounts are rebuilt, in the same transaction. */
   @EventListener
   public void sourceChanged(AccountBalancesChanged event) {
@@ -197,13 +227,17 @@ public class DerivedAccounts {
     deleteRows(d.getName());
     List<BankTransaction> source = transactions.findTransactionByAccountOrderByDatetimeAscIdAsc(d.getSourceAccount());
     List<Row> rows = new ArrayList<>();
+    LocalDate from = d.getStatementFrom();
     for (BankTransaction t : source) {
+      if (from != null && !t.getDatetime().toLocalDateTime().toLocalDate().isBefore(from)) {
+        continue;
+      }
       if (isTransferOf(d, t)) {
         rows.add(new Row(t.getDatetime().toLocalDateTime(), t.getAmount().negate(), BankTransaction.DerivedKind.MIRROR,
             (t.getAmount().signum() < 0 ? "From " : "To ") + d.getSourceAccount(), t.getId()));
       }
     }
-    if (d.getOpeningBalance() != null && d.getOpeningDate() != null) {
+    if (d.getOpeningBalance() != null && d.getOpeningDate() != null && (from == null || d.getOpeningDate().isBefore(from))) {
       rows.add(new Row(d.getOpeningDate().atStartOfDay(), d.getOpeningBalance(), BankTransaction.DerivedKind.OPENING,
           OPENING_TEXT, null));
     }
@@ -214,7 +248,7 @@ public class DerivedAccounts {
       }
     }
     List<Row> all = timeline(rows, balances.findByDerivedIdOrderByDayAsc(d.getId()), d.getAnnualRate(),
-        LocalDate.now(AccountPages.ZONE));
+        LocalDate.now(AccountPages.ZONE), from, d.getStatementOpening());
     BigDecimal balance = BigDecimal.ZERO;
     List<BankTransaction> out = new ArrayList<>();
     for (Row r : all) {
@@ -246,6 +280,15 @@ public class DerivedAccounts {
    */
   static List<Row> timeline(List<Row> movements, List<DerivedAccountBalance> real, BigDecimal annualRate,
                             LocalDate today) {
+    return timeline(movements, real, annualRate, today, null, null);
+  }
+
+  /**
+   * The same, with the account's own statement from {@code statementFrom}: from that day no corrections and no
+   * estimated interest; at its start a CORRECTION brings the running balance to {@code statementOpening}.
+   */
+  static List<Row> timeline(List<Row> movements, List<DerivedAccountBalance> real, BigDecimal annualRate,
+                            LocalDate today, LocalDate statementFrom, BigDecimal statementOpening) {
     List<Row> sorted = new ArrayList<>(movements);
     sorted.sort(Comparator.comparing(Row::at));
     LocalDate start = sorted.isEmpty() ? null : sorted.get(0).at().toLocalDate();
@@ -265,8 +308,19 @@ public class DerivedAccounts {
     int nextCheckpoint = 0;
     YearMonth current = YearMonth.from(today);
     boolean rate = annualRate != null && annualRate.signum() > 0;
+    if (statementFrom != null && statementFrom.isBefore(start)) {
+      start = statementFrom;
+    }
     for (LocalDate day = start; !day.isAfter(today); day = day.plusDays(1)) {
       LocalDateTime endOfDay = day.atTime(LocalTime.of(23, 59, 59));
+      boolean estimate = statementFrom == null || day.isBefore(statementFrom);
+      if (statementFrom != null && day.equals(statementFrom) && statementOpening != null) {
+        BigDecimal diff = statementOpening.subtract(running);
+        if (diff.signum() != 0) {
+          result.add(new Row(day.atStartOfDay(), diff, BankTransaction.DerivedKind.CORRECTION, CORRECTION_TEXT, null));
+          running = running.add(diff);
+        }
+      }
       while (next < sorted.size() && !sorted.get(next).at().isAfter(endOfDay)) {
         Row r = sorted.get(next++);
         result.add(r);
@@ -274,12 +328,12 @@ public class DerivedAccounts {
       }
       while (nextCheckpoint < checkpoints.size() && checkpoints.get(nextCheckpoint).getDay().equals(day)) {
         BigDecimal diff = checkpoints.get(nextCheckpoint++).getBalance().subtract(running);
-        if (diff.signum() != 0) {
+        if (diff.signum() != 0 && estimate) {
           result.add(new Row(endOfDay, diff, BankTransaction.DerivedKind.CORRECTION, CORRECTION_TEXT, null));
           running = running.add(diff);
         }
       }
-      if (rate && day.equals(YearMonth.from(day).atEndOfMonth()) && YearMonth.from(day).isBefore(current)
+      if (rate && estimate && day.equals(YearMonth.from(day).atEndOfMonth()) && YearMonth.from(day).isBefore(current)
           && running.signum() > 0) {
         BigDecimal interest = running.multiply(annualRate).divide(new BigDecimal("1200"), 2, RoundingMode.HALF_EVEN);
         if (interest.signum() > 0) {

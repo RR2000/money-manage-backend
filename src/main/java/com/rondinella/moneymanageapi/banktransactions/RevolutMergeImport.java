@@ -21,6 +21,10 @@ import java.util.Map;
  * the account, what is missing and what cannot be told; the real run adds only the missing rows. A movement that is
  * there is never changed or deleted. After the rows are added the balances of the account are worked out again from
  * its balance of today (unchanged), which also finds the transfers again and rebuilds the derived savings accounts.
+ * <p>A savings statement ({@link RevolutMerge#SAVINGS_PRODUCT}) merged into a derived savings account (the estimate
+ * built from the current account's transfers) replaces the estimate from its first day ({@code estimateFrom}): from then
+ * on the account is the statement. With the file's balances, every day of the statement is checked against the balance
+ * the account has after the merge ({@code balanceDays}, {@code balanceMismatches}, the first mismatch).
  */
 @Service
 public class RevolutMergeImport {
@@ -38,18 +42,26 @@ public class RevolutMergeImport {
   public record Result(boolean dryRun, String account, String product, Map<String, Integer> products, int rows,
                        int matched, int fresh, int ambiguous,
                        Map<String, Integer> skipped, LocalDate firstFresh, LocalDate lastFresh, BigDecimal freshIn,
-                       BigDecimal freshOut, List<RowView> freshRows, List<RowView> ambiguousRows, int added) {
+                       BigDecimal freshOut, List<RowView> freshRows, List<RowView> ambiguousRows, int added,
+                       LocalDate estimateFrom, int balanceDays, int balanceMismatches, Mismatch firstMismatch) {
+  }
+
+  /** a day whose balance in the account is not the statement's */
+  public record Mismatch(LocalDate day, BigDecimal statement, BigDecimal account) {
   }
 
   private final BankTransactionRepository transactions;
   private final BankTransactionService transactionService;
   private final Categorizer categorizer;
+  private final com.rondinella.moneymanageapi.savings.DerivedAccounts derived;
 
   public RevolutMergeImport(BankTransactionRepository transactions, BankTransactionService transactionService,
-                            Categorizer categorizer) {
+                            Categorizer categorizer,
+                            @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.savings.DerivedAccounts derived) {
     this.transactions = transactions;
     this.transactionService = transactionService;
     this.categorizer = categorizer;
+    this.derived = derived;
   }
 
   /** the account the rows go into: its name, and whether it is made by the merge */
@@ -150,11 +162,53 @@ public class RevolutMergeImport {
         transactionService.computeCumulativeAmount(account, today);
       }
     }
+    // a savings statement into a derived savings account: the statement replaces the estimate from its first day
+    List<RevolutMerge.Row> mine = rows.stream().filter(r -> r.product().equalsIgnoreCase(wanted)
+        && "COMPLETED".equalsIgnoreCase(r.state())).sorted(Comparator.comparing(RevolutMerge::dayOf)
+        .thenComparing(RevolutMerge.Row::line)).toList();
+    LocalDate estimateFrom = null;
+    if (RevolutMerge.SAVINGS_PRODUCT.equalsIgnoreCase(wanted) && !mine.isEmpty() && derived.byName(account).isPresent()) {
+      RevolutMerge.Row first = mine.getFirst();
+      estimateFrom = RevolutMerge.dayOf(first).toLocalDate();
+      BigDecimal opening = first.balance() == null ? null : first.balance().subtract(first.amount());
+      if (!dryRun) {
+        derived.statementImported(account, estimateFrom, opening);
+      }
+    }
+    // every day of the file with a balance, against the account's balance at the end of that day (after the merge)
+    int days = 0;
+    int mismatches = 0;
+    Mismatch firstMismatch = null;
+    if (!dryRun && mine.stream().anyMatch(r -> r.balance() != null)) {
+      java.util.TreeMap<LocalDate, BigDecimal> expected = new java.util.TreeMap<>();
+      mine.forEach(r -> {
+        if (r.balance() != null) {
+          expected.put(RevolutMerge.dayOf(r).toLocalDate(), r.balance());
+        }
+      });
+      java.util.TreeMap<LocalDate, BigDecimal> actual = new java.util.TreeMap<>();
+      for (BankTransaction t : transactions.findTransactionByAccountOrderByDatetimeAscIdAsc(account)) {
+        if (t.getDatetime() != null && t.getCumulativeAmount() != null) {
+          actual.put(t.getDatetime().toLocalDateTime().toLocalDate(), t.getCumulativeAmount());
+        }
+      }
+      for (java.util.Map.Entry<LocalDate, BigDecimal> e : expected.entrySet()) {
+        days++;
+        java.util.Map.Entry<LocalDate, BigDecimal> a = actual.floorEntry(e.getKey());
+        BigDecimal have = a == null ? BigDecimal.ZERO : a.getValue();
+        if (have.compareTo(e.getValue()) != 0) {
+          mismatches++;
+          if (firstMismatch == null) {
+            firstMismatch = new Mismatch(e.getKey(), e.getValue(), have);
+          }
+        }
+      }
+    }
     return new Result(dryRun, account, wanted, products, rows.size(), plan.matched().size(), fresh.size(),
         plan.ambiguous().size(),
         plan.skipped(), fresh.isEmpty() ? null : RevolutMerge.dayOf(fresh.getFirst()).toLocalDate(),
         fresh.isEmpty() ? null : RevolutMerge.dayOf(fresh.getLast()).toLocalDate(), in, out, views(fresh),
-        views(plan.ambiguous()), added);
+        views(plan.ambiguous()), added, estimateFrom, days, mismatches, firstMismatch);
   }
 
   private static List<RowView> views(List<RevolutMerge.Row> rows) {
