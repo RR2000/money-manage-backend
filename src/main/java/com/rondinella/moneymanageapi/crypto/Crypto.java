@@ -92,6 +92,29 @@ public class Crypto {
     return new Snapshot(all, stored);
   }
 
+  /**
+   * what each token of the wallets made ({@link TokenPerformance}), the realised gain taken from the portfolio walk where
+   * it has the token: units that came into a wallet without a swap (from an exchange, another wallet) carry their cost
+   */
+  @Transactional(readOnly = true)
+  public TokenPerformance.Result walletPerformance(LocalDate today) {
+    TokenPerformance.Result r = wallets.performance(today);
+    Snapshot s = snapshot();
+    Map<String, BigDecimal> byAsset = new HashMap<>();
+    for (CryptoPortfolio.Sale sale : CryptoPortfolio.sales(s.movements(), s.prices(), today)) {
+      if (sale.source().startsWith(BscBalances.CHAIN + " ")) {
+        byAsset.merge(sale.asset(), sale.gain(), BigDecimal::add);
+      }
+    }
+    Map<String, BigDecimal> byContract = new HashMap<>();
+    wallets.assetNames().forEach((contract, asset) -> {
+      if (byAsset.containsKey(asset)) {
+        byContract.put(contract, byAsset.get(asset));
+      }
+    });
+    return TokenPerformance.withWalkedGains(r, byContract);
+  }
+
   @Transactional(readOnly = true)
   public Overview overview(LocalDate today) {
     Snapshot s = snapshot();

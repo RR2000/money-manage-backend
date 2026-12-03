@@ -106,6 +106,38 @@ class TokenPerformanceTests {
     assertEquals(0, new BigDecimal("650").compareTo(r.realisedEur()));
   }
 
+  private static CryptoMovement mv(String source, CryptoMovement.Kind kind, LocalDate day, String asset, String units) {
+    CryptoMovement m = new CryptoMovement();
+    m.setSource(source);
+    m.setKind(kind);
+    m.setDay(day);
+    m.setAsset(asset);
+    m.setUnits(new BigDecimal(units));
+    m.setKey(source + kind + day + units);
+    return m;
+  }
+
+  @Test
+  void transfersArePairedByTheSameChainTransactionThenTheSameUnitsThenTheClosest() {
+    LocalDate d = LocalDate.of(2021, 5, 12);
+    // a wallet send dated the next day (the chain's time zone) and two exact amounts within 1%
+    CryptoMovement w1 = mv("BSC main", CryptoMovement.Kind.WITHDRAWAL, d.plusDays(1), "BUSD", "18443.62");
+    CryptoMovement w2 = mv("BSC main", CryptoMovement.Kind.WITHDRAWAL, d, "BUSD", "18253.89");
+    CryptoMovement d1 = mv("BINANCE", CryptoMovement.Kind.DEPOSIT, d, "BUSD", "18253.89");
+    CryptoMovement d2 = mv("BINANCE", CryptoMovement.Kind.DEPOSIT, d, "BUSD", "18443.62");
+    // between two wallets: the same chain transaction, whatever the units
+    CryptoMovement w3 = mv("BSC main", CryptoMovement.Kind.WITHDRAWAL, d, "BNB", "1");
+    w3.setChainTx("0xabc");
+    CryptoMovement d3 = mv("BSC wallet 2", CryptoMovement.Kind.DEPOSIT, d, "BNB", "0.5");
+    d3.setChainTx("0xabc");
+    Map<CryptoMovement, CryptoMovement> t = CryptoPortfolio.transfers(List.of(w1, w2, d1, d2, w3, d3));
+    assertTrue(t.get(d1) == w2, "the exact amount, not the first that fits");
+    assertTrue(t.get(d2) == w1, "a day apart: still the same transfer");
+    assertTrue(t.get(d3) == w3);
+    // the deposit counts from its withdrawal's day
+    assertEquals(d.plusDays(1), CryptoPortfolio.effectiveDay(d2, t));
+  }
+
   @Test
   void aSwapInTheWalletRealisesItsGainAndCarriesTheValue() {
     CryptoWallet w = new CryptoWallet();

@@ -242,6 +242,16 @@ public class CryptoWallets {
         stored, held, todayEur);
   }
 
+  /** the asset name of each token of the history, by contract */
+  @Transactional(readOnly = true)
+  public Map<String, String> assetNames() {
+    List<CryptoWalletToken> inHistory = history.inHistory();
+    Map<String, String> listed = history.listed();
+    Map<String, String> out = new HashMap<>();
+    inHistory.forEach(t -> out.put(t.contract(), TokenRules.asset(t, listed, inHistory)));
+    return out;
+  }
+
   /** the history of every wallet of the user read now, in the background (where an indexer is set up) */
   public void historyNow() {
     if (!enabled || !history.configured()) {

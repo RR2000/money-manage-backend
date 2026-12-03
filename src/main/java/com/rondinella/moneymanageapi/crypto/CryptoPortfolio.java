@@ -279,20 +279,63 @@ public final class CryptoPortfolio {
     List<CryptoMovement> withdrawals = new ArrayList<>(movements.stream()
         .filter(m -> m.getKind() == CryptoMovement.Kind.WITHDRAWAL).sorted(Comparator.comparing(CryptoMovement::getDay))
         .toList());
-    movements.stream().filter(m -> m.getKind() == CryptoMovement.Kind.DEPOSIT)
-        .sorted(Comparator.comparing(CryptoMovement::getDay)).forEach(d -> {
-          for (CryptoMovement w : withdrawals) {
-            long days = ChronoUnit.DAYS.between(w.getDay(), d.getDay());
-            if (w.getAsset().equals(d.getAsset()) && !w.getSource().equals(d.getSource()) && days >= 0
-                && days <= TRANSFER_DAYS
-                && w.getUnits().subtract(d.getUnits()).abs().compareTo(w.getUnits().multiply(TRANSFER_SHARE)) <= 0) {
-              out.put(d, w);
-              withdrawals.remove(w);
-              return;
-            }
-          }
-        });
+    List<CryptoMovement> deposits = new ArrayList<>(movements.stream()
+        .filter(m -> m.getKind() == CryptoMovement.Kind.DEPOSIT).sorted(Comparator.comparing(CryptoMovement::getDay))
+        .toList());
+    // 1. the same chain transaction (between the user's wallets)
+    for (CryptoMovement d : new ArrayList<>(deposits)) {
+      if (d.getChainTx() == null) {
+        continue;
+      }
+      for (CryptoMovement w : withdrawals) {
+        if (d.getChainTx().equals(w.getChainTx()) && w.getAsset().equals(d.getAsset())
+            && !w.getSource().equals(d.getSource())) {
+          out.put(d, w);
+          withdrawals.remove(w);
+          deposits.remove(d);
+          break;
+        }
+      }
+    }
+    // 2. the same units on the same day (a day apart either way: the dates of an exchange and of the chain are taken
+    //    in different time zones); 3. about the same units within TRANSFER_DAYS: the closest units first, not the first
+    //    one that fits
+    match(deposits, withdrawals, out, 1, EXACT_SHARE);
+    match(deposits, withdrawals, out, TRANSFER_DAYS, TRANSFER_SHARE);
     return out;
+  }
+
+  /** units this close are the same transfer */
+  static final BigDecimal EXACT_SHARE = new BigDecimal("0.0005");
+
+  private static void match(List<CryptoMovement> deposits, List<CryptoMovement> withdrawals,
+                            Map<CryptoMovement, CryptoMovement> out, int maxDays, BigDecimal share) {
+    for (CryptoMovement d : new ArrayList<>(deposits)) {
+      CryptoMovement best = null;
+      BigDecimal bestDiff = null;
+      for (CryptoMovement w : withdrawals) {
+        long days = ChronoUnit.DAYS.between(w.getDay(), d.getDay());
+        if (!w.getAsset().equals(d.getAsset()) || w.getSource().equals(d.getSource()) || days < -1 || days > maxDays) {
+          continue;
+        }
+        BigDecimal diff = w.getUnits().subtract(d.getUnits()).abs();
+        if (diff.compareTo(w.getUnits().multiply(share)) <= 0 && (bestDiff == null || diff.compareTo(bestDiff) < 0)) {
+          best = w;
+          bestDiff = diff;
+        }
+      }
+      if (best != null) {
+        out.put(d, best);
+        withdrawals.remove(best);
+        deposits.remove(d);
+      }
+    }
+  }
+
+  /** the day a movement counts: a transfer's deposit never before its withdrawal */
+  static LocalDate effectiveDay(CryptoMovement m, Map<CryptoMovement, CryptoMovement> transfers) {
+    CryptoMovement from = transfers.get(m);
+    return from != null && from.getDay().isAfter(m.getDay()) ? from.getDay() : m.getDay();
   }
 
   /** the holdings of {@code day}, by source and asset, the ones with units only; largest value first */
@@ -355,7 +398,7 @@ public final class CryptoPortfolio {
   private static List<CryptoMovement> sorted(List<CryptoMovement> movements, Map<CryptoMovement, CryptoMovement> transfers) {
     List<CryptoMovement> list = new ArrayList<>(movements);
     // on the same day what comes in before what goes out; the deposit of a transfer after its withdrawal
-    list.sort(Comparator.comparing(CryptoMovement::getDay)
+    list.sort(Comparator.comparing((CryptoMovement m) -> effectiveDay(m, transfers))
         .thenComparing(m -> transfers.containsKey(m) ? 2 : in(m.getKind()) ? 0 : 1));
     return list;
   }

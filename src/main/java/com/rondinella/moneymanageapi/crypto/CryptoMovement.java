@@ -57,4 +57,7 @@ public class CryptoMovement {
   /** the time of the trade when the file has it (Binance): the legs of one trade share it; null: only the day */
   java.time.LocalDateTime tradedAt;
   String key;
+  /** a wallet movement: the hash of its chain transaction (not stored), to pair a transfer between two wallets */
+  @jakarta.persistence.Transient
+  String chainTx;
 }

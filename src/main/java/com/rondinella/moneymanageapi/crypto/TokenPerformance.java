@@ -205,6 +205,26 @@ public final class TokenPerformance {
     return new Result(flows, realised, realisedBnb, heldValue, rows);
   }
 
+  /**
+   * the rows with the realised gain of the market view where it has the token ({@code walked}: euro by contract, the
+   * sales of the wallets in the portfolio walk, where units that came without a swap carry the cost they had in the
+   * account they came from); winners first again
+   */
+  public static Result withWalkedGains(Result r, Map<String, BigDecimal> walked) {
+    List<Row> rows = new ArrayList<>();
+    BigDecimal total = BigDecimal.ZERO;
+    for (Row x : r.tokens()) {
+      BigDecimal g = walked.get(x.contract());
+      Row y = g == null ? x : new Row(x.contract(), x.symbol(), x.name(), x.verdict(), x.reason(), x.spam(), x.countedToday(),
+          x.firstBuy(), x.lastSell(), x.buys(), x.sells(), x.inBnb(), x.inEur(), x.outBnb(), x.outEur(), x.unitsBought(),
+          x.unitsSold(), x.unitsWithoutSwap(), x.held(), g.setScale(2, RoundingMode.HALF_UP), x.realisedBnb(), x.heldValueEur());
+      rows.add(y);
+      total = total.add(y.realisedEur());
+    }
+    rows.sort(Comparator.comparing(Row::realisedEur).reversed().thenComparing(Row::symbol));
+    return new Result(r.flows(), total, r.realisedBnb(), r.heldValueEur(), rows);
+  }
+
   private static boolean legsOnlyQuotes(List<CryptoWalletTransfer> legs, Map<String, String> quotes) {
     return legs.stream().allMatch(t -> t.getContract() == null || quotes.containsKey(t.getContract())
         || t.getRaw() == null || t.getRaw().signum() == 0);

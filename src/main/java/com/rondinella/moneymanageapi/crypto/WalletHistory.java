@@ -507,6 +507,7 @@ public class WalletHistory {
             asset, u.setScale(Math.min(18, Math.max(u.scale(), 0)), RoundingMode.DOWN),
             "WALLETBAL:" + w.getId() + ":" + t.getRef()));
         rowOf.put(out.getLast(), t);
+        out.getLast().setChainTx(t.getHash());
         continue;
       }
       if (t.getFeeWei() != null && t.getFeeWei().signum() > 0 && !rebuilt.contains("")) {
@@ -537,6 +538,7 @@ public class WalletHistory {
           units.setScale(Math.min(18, Math.max(units.scale(), 0)), RoundingMode.DOWN),
           "WALLETTX:" + w.getId() + ":" + t.getRef()));
       rowOf.put(out.getLast(), t);
+      out.getLast().setChainTx(t.getHash());
     }
     swaps(out, rowOf);
     return consistent(out);
