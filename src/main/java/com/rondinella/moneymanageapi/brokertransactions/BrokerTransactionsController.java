@@ -28,7 +28,7 @@ public class BrokerTransactionsController {
   }
 
   /** One execution taken out (e.g. one imported twice): the positions are worked out again from the rest. */
-  @DeleteMapping("/{id}")
+  @DeleteMapping("/{id:\\d+}")
   public ResponseEntity<Void> delete(@PathVariable long id) {
     brokerTransactionService.delete(id);
     return ResponseEntity.noContent().build();
