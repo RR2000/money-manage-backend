@@ -248,6 +248,12 @@ public class WalletHistory {
         token.setReason("UNSOLICITED");
       } else {
         TokenRules.Checks c = checks.check(contract);
+        if (!c.complete()) {
+          // a busy source is no verdict: judged again at the next run
+          token.setReason("SOURCE_BUSY");
+          tokens.save(token);
+          continue;
+        }
         StringBuilder reason = new StringBuilder();
         token.setVerdict(TokenRules.verdict(c, reason));
         token.setReason(reason.toString());
