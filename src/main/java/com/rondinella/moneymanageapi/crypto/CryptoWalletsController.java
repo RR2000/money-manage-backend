@@ -46,6 +46,12 @@ public class CryptoWalletsController {
     return wallets.refreshNow();
   }
 
+  /** what the user made on each token of the wallets, winners first, and the money in and out of the wallets */
+  @GetMapping("/performance")
+  public TokenPerformance.Result performance() {
+    return wallets.performance(CryptoWallets.today());
+  }
+
   /** the history of every wallet read now, in the background */
   @PostMapping("/history")
   public ResponseEntity<Void> history() {

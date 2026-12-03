@@ -479,6 +479,7 @@ public class WalletHistory {
     List<CryptoMovement> out = new ArrayList<>();
     String source = w.source();
     Set<String> rebuilt = rebuilt(rows);
+    Map<CryptoMovement, CryptoWalletTransfer> rowOf = new java.util.IdentityHashMap<>();
     Map<String, BigInteger> lastBalance = new HashMap<>();
     for (CryptoWalletTransfer t : rows) {
       LocalDate day = t.getAt().atZone(ZONE).toLocalDate();
@@ -505,6 +506,7 @@ public class WalletHistory {
         out.add(movement(source, change.signum() > 0 ? CryptoMovement.Kind.DEPOSIT : CryptoMovement.Kind.WITHDRAWAL, day,
             asset, u.setScale(Math.min(18, Math.max(u.scale(), 0)), RoundingMode.DOWN),
             "WALLETBAL:" + w.getId() + ":" + t.getRef()));
+        rowOf.put(out.getLast(), t);
         continue;
       }
       if (t.getFeeWei() != null && t.getFeeWei().signum() > 0 && !rebuilt.contains("")) {
@@ -534,8 +536,39 @@ public class WalletHistory {
       out.add(movement(source, in ? CryptoMovement.Kind.DEPOSIT : CryptoMovement.Kind.WITHDRAWAL, day, asset,
           units.setScale(Math.min(18, Math.max(units.scale(), 0)), RoundingMode.DOWN),
           "WALLETTX:" + w.getId() + ":" + t.getRef()));
+      rowOf.put(out.getLast(), t);
     }
+    swaps(out, rowOf);
     return consistent(out);
+  }
+
+  /**
+   * a transaction where the wallet gave some assets and got others is a swap: what went out is a SELL, what came in a
+   * BUY, both at the time of the block, so the swap realises its gain (the values are set with the prices, see
+   * {@link WalletPrices#valueSwaps}); for the taxes it is a trade between crypto (CryptoFiscal)
+   */
+  static void swaps(List<CryptoMovement> movements, Map<CryptoMovement, CryptoWalletTransfer> rowOf) {
+    Map<String, List<CryptoMovement>> byHash = new LinkedHashMap<>();
+    for (CryptoMovement m : movements) {
+      CryptoWalletTransfer t = rowOf.get(m);
+      if (t != null && (m.getKind() == CryptoMovement.Kind.DEPOSIT || m.getKind() == CryptoMovement.Kind.WITHDRAWAL)) {
+        byHash.computeIfAbsent(t.getHash(), k -> new ArrayList<>()).add(m);
+      }
+    }
+    byHash.forEach((hash, legs) -> {
+      Set<String> inAssets = new HashSet<>();
+      Set<String> outAssets = new HashSet<>();
+      legs.forEach(m -> (m.getKind() == CryptoMovement.Kind.DEPOSIT ? inAssets : outAssets).add(m.getAsset()));
+      if (inAssets.isEmpty() || outAssets.isEmpty() || inAssets.equals(outAssets)) {
+        return;
+      }
+      java.time.LocalDateTime time = java.time.LocalDateTime.ofInstant(rowOf.get(legs.getFirst()).getAt(),
+          java.time.ZoneOffset.UTC);
+      for (CryptoMovement m : legs) {
+        m.setKind(m.getKind() == CryptoMovement.Kind.DEPOSIT ? CryptoMovement.Kind.BUY : CryptoMovement.Kind.SELL);
+        m.setTradedAt(time);
+      }
+    });
   }
 
   /** the assets (contract, '' for BNB) whose every row has the balance after its block */

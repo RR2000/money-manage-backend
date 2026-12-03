@@ -39,7 +39,7 @@ public class Crypto {
 
   public record Overview(String currency, LocalDate today, CryptoPortfolio.Totals totals,
                          List<CryptoPortfolio.Holding> holdings, List<Point> history, List<String> sources,
-                         CryptoPrices.Status prices) {
+                         CryptoPrices.Status prices, List<CryptoPortfolio.Account> accounts) {
   }
 
   /** what a file has: rows by kind, how many are there already and how many are new; the span of the new ones */
@@ -87,6 +87,8 @@ public class Crypto {
     Map<String, NavigableMap<LocalDate, BigDecimal>> stored = new HashMap<>(prices.prices(assets));
     // the wallet tokens no exchange holds: a price for every past day, never from a later day
     stored.putAll(wallets.prices(stored, exchangeAssets, LocalDate.now(java.time.ZoneId.of("Europe/Rome"))));
+    // the swaps in the wallets realise their gain at the prices of their day
+    WalletPrices.valueSwaps(all, new CryptoPortfolio.Pricer(all, stored), BscBalances.CHAIN + " ");
     return new Snapshot(all, stored);
   }
 
@@ -104,7 +106,8 @@ public class Crypto {
     }
     List<String> sources = s.movements().stream().map(CryptoMovement::getSource).distinct().sorted().toList();
     return new Overview("EUR", today, CryptoPortfolio.totals(s.movements(), s.prices(), holdings, today), holdings, history, sources,
-        prices.status());
+        prices.status(),
+        CryptoPortfolio.accounts(s.movements(), s.prices(), today));
   }
 
   /** the file of {@code source} merged in: a dry run (the default) only counts; otherwise the new rows are added */

@@ -157,10 +157,12 @@ class WalletHistoryTests {
     assertEquals(CryptoMovement.Kind.DEPOSIT, m.get(0).getKind());
     assertEquals(CryptoMovement.Kind.FEE, m.get(1).getKind());
     assertEquals(0, new BigDecimal("0.000105").compareTo(m.get(1).getUnits()));
-    assertEquals(CryptoMovement.Kind.WITHDRAWAL, m.get(2).getKind());
+    // BNB given and GOOD received in one transaction: a swap, SELL and BUY at the time of the block
+    assertEquals(CryptoMovement.Kind.SELL, m.get(2).getKind());
     assertEquals("BNB", m.get(2).getAsset());
     assertEquals(0, BigDecimal.ONE.compareTo(m.get(2).getUnits()));
-    assertEquals(CryptoMovement.Kind.DEPOSIT, m.get(3).getKind());
+    assertEquals(m.get(2).getTradedAt(), m.get(3).getTradedAt());
+    assertEquals(CryptoMovement.Kind.BUY, m.get(3).getKind());
     assertEquals("GOOD", m.get(3).getAsset());
     assertEquals(0, new BigDecimal("2.5").compareTo(m.get(3).getUnits()));
     assertEquals("BSC main", m.get(3).getSource());

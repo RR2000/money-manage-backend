@@ -145,6 +145,50 @@ public final class WalletPrices {
     return out;
   }
 
+  /**
+   * the values of the wallet swaps (BUY and SELL of a wallet source at the same time): what went out is worth its units
+   * at the prices of the day, and what came in is worth the same in total (split by their own values, else evenly);
+   * when nothing that went out has a price, what came in gives the value
+   */
+  static void valueSwaps(List<CryptoMovement> movements, CryptoPortfolio.Pricer pricer, String sourcePrefix) {
+    Map<String, List<CryptoMovement>> trades = new HashMap<>();
+    for (CryptoMovement m : movements) {
+      if (m.getTradedAt() != null && m.getSource().startsWith(sourcePrefix)
+          && (m.getKind() == CryptoMovement.Kind.BUY || m.getKind() == CryptoMovement.Kind.SELL)) {
+        trades.computeIfAbsent(m.getSource() + "|" + m.getTradedAt(), k -> new ArrayList<>()).add(m);
+      }
+    }
+    for (List<CryptoMovement> legs : trades.values()) {
+      List<CryptoMovement> outs = legs.stream().filter(m -> m.getKind() == CryptoMovement.Kind.SELL).toList();
+      List<CryptoMovement> ins = legs.stream().filter(m -> m.getKind() == CryptoMovement.Kind.BUY).toList();
+      BigDecimal outTotal = BigDecimal.ZERO;
+      BigDecimal inTotal = BigDecimal.ZERO;
+      for (CryptoMovement m : outs) {
+        outTotal = outTotal.add(value(m, pricer));
+      }
+      for (CryptoMovement m : ins) {
+        inTotal = inTotal.add(value(m, pricer));
+      }
+      BigDecimal total = outTotal.signum() > 0 ? outTotal : inTotal;
+      split(outs, outTotal, total, pricer);
+      split(ins, inTotal, total, pricer);
+    }
+  }
+
+  private static BigDecimal value(CryptoMovement m, CryptoPortfolio.Pricer pricer) {
+    BigDecimal p = pricer.on(m.getAsset(), m.getDay());
+    return p == null ? BigDecimal.ZERO : m.getUnits().multiply(p);
+  }
+
+  private static void split(List<CryptoMovement> legs, BigDecimal own, BigDecimal total, CryptoPortfolio.Pricer pricer) {
+    for (CryptoMovement m : legs) {
+      BigDecimal v = own.signum() > 0
+          ? total.multiply(value(m, pricer)).divide(own, 10, RoundingMode.HALF_UP)
+          : total.divide(BigDecimal.valueOf(legs.size()), 10, RoundingMode.HALF_UP);
+      m.setValue(v.setScale(2, RoundingMode.HALF_UP));
+    }
+  }
+
   static BigDecimal units(BigInteger raw, int decimals) {
     return new BigDecimal(raw, decimals);
   }

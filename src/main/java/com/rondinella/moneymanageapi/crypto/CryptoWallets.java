@@ -200,6 +200,48 @@ public class CryptoWallets {
     return tokenViews().stream().filter(v -> v.contract().equals(c)).findFirst().orElseThrow();
   }
 
+  /**
+   * what the user made on each token of his wallets (every token, spam included) from his own swaps, winners first,
+   * and what came into and went out of the wallets from outside ({@link TokenPerformance})
+   */
+  @Transactional(readOnly = true)
+  public TokenPerformance.Result performance(LocalDate today) {
+    List<CryptoWalletToken> all = tokens.findAllByOrderBySymbolAsc();
+    Map<String, CryptoWalletToken> byContract = new HashMap<>();
+    all.forEach(t -> byContract.put(t.contract(), t));
+    Map<String, String> listed = history.listed();
+    Map<String, String> quotes = new HashMap<>();
+    listed.forEach((asset, contract) -> {
+      if (List.of("WBNB", "BUSD", "USDT", "USDC").contains(asset)) {
+        quotes.put(contract, asset);
+      }
+    });
+    Set<String> own = new java.util.HashSet<>();
+    wallets.findAll().forEach(w -> own.add(w.getAddress()));
+    List<CryptoWalletToken> inHistory = history.inHistory();
+    Map<String, String> assetByContract = new HashMap<>();
+    inHistory.forEach(t -> assetByContract.put(t.contract(), TokenRules.asset(t, listed, inHistory)));
+    Set<String> assets = new java.util.HashSet<>(List.of("BNB", "BUSD", "USDT", "USDC", "BTC"));
+    assets.addAll(assetByContract.values());
+    Map<String, NavigableMap<LocalDate, BigDecimal>> stored = prices.prices(assets);
+    Map<String, BigDecimal> todayEur = new HashMap<>();
+    assetByContract.forEach((contract, asset) -> {
+      NavigableMap<LocalDate, BigDecimal> s = WalletPrices.market(asset, stored);
+      Map.Entry<LocalDate, BigDecimal> e = s == null ? null : s.floorEntry(today);
+      if (e != null && !e.getKey().isBefore(today.minusDays(7))) {
+        todayEur.put(contract, e.getValue());
+      }
+    });
+    Map<String, java.math.BigInteger> held = new HashMap<>();
+    for (CryptoWalletUnits u : units.findAllByOrderByWalletIdAscContractAsc()) {
+      if (!u.getContract().isEmpty() && u.getOnChain() != null) {
+        held.merge(u.getContract(), u.getOnChain(), java.math.BigInteger::add);
+      }
+    }
+    return TokenPerformance.compute(transfers.findAllByOrderByWalletIdAscBlockAscIdAsc(), byContract, quotes, own,
+        stored, held, todayEur);
+  }
+
   /** the history of every wallet of the user read now, in the background (where an indexer is set up) */
   public void historyNow() {
     if (!enabled || !history.configured()) {
