@@ -69,6 +69,25 @@ public class BscIndexer {
     return parseHex(r.asString()).longValue();
   }
 
+  /**
+   * the raw balance of {@code address} at the end of {@code block}: of a BEP-20 token ({@code contract}) with a read of
+   * {@code balanceOf}, or of BNB ({@code contract} null); the indexer's node keeps the old blocks (archive), its free
+   * plan included (checked 03/12)
+   */
+  public BigInteger balanceAt(String contract, String address, long block) throws IOException {
+    String tag = "\"0x" + Long.toHexString(block) + "\"";
+    String body = contract == null
+        ? "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_getBalance\",\"params\":[\"" + address + "\"," + tag + "]}"
+        : "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"eth_call\",\"params\":[{\"to\":\"" + contract + "\",\"data\":\""
+          + BscBalances.balanceOf(address) + "\"}," + tag + "]}";
+    JsonNode r = result(post(body));
+    String hex = r.asString();
+    if (hex == null || !hex.matches("^0x[0-9a-fA-F]{1,64}$")) {
+      throw new IndexerException("BAD_DATA");
+    }
+    return new BigInteger(hex.substring(2), 16);
+  }
+
   /** a page of the transfers of {@code address} in {@code from..to} (both included), out or in */
   public Page page(String address, long from, long to, boolean out, String pageKey) throws IOException {
     String params = "{\"category\":[\"external\",\"internal\",\"20\"],\"fromBlock\":\"0x" + Long.toHexString(from)
@@ -187,16 +206,20 @@ public class BscIndexer {
     return v;
   }
 
-  private static BigInteger parseHexOrNull(String hex) {
-    if (hex == null) {
+  /**
+   * a quantity of the indexer: hexadecimal with 0x ("0x5208"), decimal without it ("21000": NodeReal gives gasUsed and
+   * gasPrice so; read as hex they made 818 BNB of gas out of 2, 03/12)
+   */
+  static BigInteger parseHexOrNull(String text) {
+    if (text == null) {
       return null;
     }
-    String h = hex.startsWith("0x") || hex.startsWith("0X") ? hex.substring(2) : hex;
-    if (h.isEmpty()) {
-      return BigInteger.ZERO;
-    }
     try {
-      return h.matches("^[0-9a-fA-F]{1,80}$") ? new BigInteger(h, 16) : new BigInteger(hex);
+      if (text.startsWith("0x") || text.startsWith("0X")) {
+        String h = text.substring(2);
+        return h.isEmpty() ? BigInteger.ZERO : h.matches("^[0-9a-fA-F]{1,80}$") ? new BigInteger(h, 16) : null;
+      }
+      return text.matches("^[0-9]{1,80}$") ? new BigInteger(text) : null;
     } catch (NumberFormatException e) {
       return null;
     }

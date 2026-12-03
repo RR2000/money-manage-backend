@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -77,9 +78,16 @@ public class Crypto {
   @Transactional(readOnly = true)
   public Snapshot snapshot() {
     List<CryptoMovement> all = new ArrayList<>(movements.findAll());
+    Set<String> exchangeAssets = all.stream().map(CryptoMovement::getAsset).collect(Collectors.toSet());
     all.addAll(wallets.movements(all));
     Set<String> assets = all.stream().map(CryptoMovement::getAsset).collect(Collectors.toSet());
-    return new Snapshot(all, prices.prices(assets));
+    // the aliases of the wallet tokens (BTCB as BTC, WBNB as BNB) and the quotes of the own swaps
+    assets.addAll(WalletPrices.ALIASES.values());
+    assets.addAll(List.of("BUSD", "USDT", "USDC"));
+    Map<String, NavigableMap<LocalDate, BigDecimal>> stored = new HashMap<>(prices.prices(assets));
+    // the wallet tokens no exchange holds: a price for every past day, never from a later day
+    stored.putAll(wallets.prices(stored, exchangeAssets, LocalDate.now(java.time.ZoneId.of("Europe/Rome"))));
+    return new Snapshot(all, stored);
   }
 
   @Transactional(readOnly = true)

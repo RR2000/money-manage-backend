@@ -22,6 +22,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.NavigableMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -59,6 +60,8 @@ public class WalletHistory {
   private final TokenChecks checks;
   private final BscBalances bsc;
   private final CryptoPrices prices;
+  private final CryptoHistory priceHistory;
+  private final CryptoWalletUnitsRepository units;
   private final JdbcTemplate jdbc;
   private final TransactionTemplate tx;
   private final boolean enabled;
@@ -70,7 +73,8 @@ public class WalletHistory {
 
   public WalletHistory(CryptoWalletRepository wallets, CryptoWalletTransferRepository transfers,
                        CryptoWalletTokenRepository tokens, BscIndexer indexer, TokenChecks checks, BscBalances bsc,
-                       CryptoPrices prices, JdbcTemplate jdbc, PlatformTransactionManager transactions,
+                       CryptoPrices prices, CryptoHistory priceHistory, CryptoWalletUnitsRepository units,
+                       JdbcTemplate jdbc, PlatformTransactionManager transactions,
                        @Value("${app.crypto.wallets.enabled:true}") boolean enabled) {
     this.wallets = wallets;
     this.transfers = transfers;
@@ -79,6 +83,8 @@ public class WalletHistory {
     this.checks = checks;
     this.bsc = bsc;
     this.prices = prices;
+    this.priceHistory = priceHistory;
+    this.units = units;
     this.jdbc = jdbc;
     this.tx = new TransactionTemplate(transactions);
     this.enabled = enabled;
@@ -137,6 +143,136 @@ public class WalletHistory {
       scan(w, head);
     }
     judge(today);
+    for (CryptoWallet w : wallets.findAllByOrderByIdAsc()) {
+      reconcile(w, head);
+    }
+    backfill();
+  }
+
+  /** the market history of the wallet tokens that have a market (listed, valued, or with a price id) */
+  void backfill() {
+    Map<String, LocalDate> first = new HashMap<>();
+    List<CryptoWalletToken> history = inHistory();
+    Map<String, String> listed = listed();
+    Map<String, CryptoWalletToken> byContract = new HashMap<>();
+    history.forEach(t -> byContract.put(t.contract(), t));
+    for (CryptoWalletTransfer t : transfers.findAllByOrderByWalletIdAscBlockAscIdAsc()) {
+      CryptoWalletToken token = t.getContract() == null ? null : byContract.get(t.getContract());
+      if (token == null || !(listed.containsValue(token.contract()) || token.getPriceId() != null)) {
+        continue;
+      }
+      String asset = TokenRules.asset(token, listed, history);
+      String market = WalletPrices.ALIASES.getOrDefault(asset, asset);
+      first.merge(market, t.getAt().atZone(ZONE).toLocalDate(), (a, b) -> a.isBefore(b) ? a : b);
+    }
+    priceHistory.backfillInBackground(first);
+  }
+
+  // ---- the history checked against the chain
+
+  /**
+   * each asset of the wallet in the history (BNB and the tokens that are not spam): the transfers added up and compared
+   * with the balance on the chain at {@code head}; where they differ (reflection, fee-on-transfer, rebasing tokens, or a
+   * transfer the indexer did not give) the balance after each transfer is read from the chain at its block, and the
+   * units follow those balances
+   */
+  void reconcile(CryptoWallet w, long head) {
+    List<CryptoWalletTransfer> rows = transfers.findAllByOrderByWalletIdAscBlockAscIdAsc().stream()
+        .filter(t -> t.getWalletId().equals(w.getId())).toList();
+    Set<String> history = new HashSet<>();
+    inHistory().forEach(t -> history.add(t.contract()));
+    Map<String, List<CryptoWalletTransfer>> byAsset = new LinkedHashMap<>();
+    for (CryptoWalletTransfer t : rows) {
+      if (t.getContract() == null || history.contains(t.getContract())) {
+        byAsset.computeIfAbsent(t.getContract() == null ? "" : t.getContract(), k -> new ArrayList<>()).add(t);
+      }
+    }
+    // BNB also moves with the gas of transactions that carry no BNB row: on the rows with a fee
+    rows.stream().filter(t -> t.getFeeWei() != null && t.getFeeWei().signum() > 0 && t.getContract() != null)
+        .forEach(t -> byAsset.computeIfAbsent("", k -> new ArrayList<>()).add(t));
+    for (Map.Entry<String, List<CryptoWalletTransfer>> e : byAsset.entrySet()) {
+      String contract = e.getKey().isEmpty() ? null : e.getKey();
+      List<CryptoWalletTransfer> list = e.getValue().stream().distinct()
+          .sorted(java.util.Comparator.comparing(CryptoWalletTransfer::getBlock).thenComparing(CryptoWalletTransfer::getId))
+          .toList();
+      BigInteger sum = sum(list, contract);
+      CryptoWalletUnits check = units.findByWalletIdAndContract(w.getId(), e.getKey()).orElseGet(() -> {
+        CryptoWalletUnits c = new CryptoWalletUnits();
+        c.setWalletId(w.getId());
+        c.setContract(e.getKey());
+        return c;
+      });
+      check.setFromTransfers(sum);
+      check.setCheckedAt(Instant.now());
+      try {
+        pause(pauseMs);
+        BigInteger chain = indexer.balanceAt(contract, w.getAddress(), head);
+        check.setOnChain(chain);
+        boolean rebuilt = CryptoWalletUnits.REBUILT.equals(check.getStatus());
+        if (!rebuilt && TokenRules.reconciles(sum, chain, list, contract == null)) {
+          check.setStatus(CryptoWalletUnits.RECONCILED);
+        } else {
+          int read = rebuild(w, contract, list);
+          check.setStatus(CryptoWalletUnits.REBUILT);
+          if (read > 0) {
+            log.info("Wallet history: wallet {} {} rebuilt from the chain ({} blocks read)", w.getId(),
+                contract == null ? "BNB" : contract, read);
+          }
+        }
+      } catch (IOException | RuntimeException ex) {
+        log.info("Wallet history: wallet {} {} not checked ({})", w.getId(), contract == null ? "BNB" : contract,
+            ex instanceof BscIndexer.IndexerException ie ? ie.code : ex.getClass().getSimpleName());
+        if (check.getStatus() == null) {
+          check.setStatus(CryptoWalletUnits.UNREADABLE);
+        }
+      }
+      units.save(check);
+    }
+  }
+
+  /** the transfers added up: in minus out (and, for BNB, the gas paid) */
+  static BigInteger sum(List<CryptoWalletTransfer> list, String contract) {
+    BigInteger s = BigInteger.ZERO;
+    for (CryptoWalletTransfer t : list) {
+      if (java.util.Objects.equals(t.getContract(), contract) && t.getRaw() != null) {
+        s = CryptoWalletTransfer.IN.equals(t.getDirection()) ? s.add(t.getRaw()) : s.subtract(t.getRaw());
+      }
+      if (contract == null && t.getFeeWei() != null) {
+        s = s.subtract(t.getFeeWei());
+      }
+    }
+    return s;
+  }
+
+  /** the balance after each block of {@code list} read from the chain (the rows that miss it only); blocks read */
+  private int rebuild(CryptoWallet w, String contract, List<CryptoWalletTransfer> list) throws IOException {
+    Map<Long, BigInteger> byBlock = new HashMap<>();
+    List<CryptoWalletTransfer> changed = new ArrayList<>();
+    int read = 0;
+    for (CryptoWalletTransfer t : list) {
+      if (!java.util.Objects.equals(t.getContract(), contract) && !(contract == null && t.getFeeWei() != null)) {
+        continue;
+      }
+      if (contract == null && t.getContract() != null) {
+        // a token row that carries the gas: the BNB balance of its block goes on the BNB rows; none here
+        continue;
+      }
+      if (t.getBalanceAfter() != null) {
+        byBlock.putIfAbsent(t.getBlock(), t.getBalanceAfter());
+        continue;
+      }
+      BigInteger b = byBlock.get(t.getBlock());
+      if (b == null) {
+        pause(pauseMs);
+        b = indexer.balanceAt(contract, w.getAddress(), t.getBlock());
+        byBlock.put(t.getBlock(), b);
+        read++;
+      }
+      t.setBalanceAfter(b);
+      changed.add(t);
+    }
+    transfers.saveAll(changed);
+    return read;
   }
 
   /** a wallet from the block it reached to {@code head}, window by window (each one stored before the next) */
@@ -301,9 +437,14 @@ public class WalletHistory {
 
   // ---- what the holdings and the readings see
 
-  /** the tokens the user counts (verdict VALUED or whitelisted), with their decimals known or not */
+  /** the tokens the user counts today (verdict VALUED or whitelisted), with their decimals known or not */
   public List<CryptoWalletToken> counted() {
     return tokens.findAllByOrderBySymbolAsc().stream().filter(CryptoWalletToken::counted).toList();
+  }
+
+  /** the tokens of the history: all but spam */
+  public List<CryptoWalletToken> inHistory() {
+    return tokens.findAllByOrderBySymbolAsc().stream().filter(CryptoWalletToken::inHistory).toList();
   }
 
   /** the counted tokens outside the list, as tokens to read: asset name and contract */
@@ -328,19 +469,45 @@ public class WalletHistory {
 
   /**
    * the movements of the wallets' history: before each wallet's first reading ({@code firstReading}, null: all), BNB
-   * and the counted tokens in and out, and the gas paid; the tokens' decimals as stored (unknown: left out)
+   * and the tokens of the history in and out, and the gas paid; the tokens' decimals as stored (unknown: left out).
+   * An asset rebuilt from the chain (every row of it has the balance after its block) moves by the changes of that
+   * balance instead (the gas included, for BNB).
    */
   public static List<CryptoMovement> movements(CryptoWallet w, List<CryptoWalletTransfer> rows, LocalDate firstReading,
                                                Map<String, CryptoWalletToken> countedByContract,
                                                Map<String, String> assetByContract) {
     List<CryptoMovement> out = new ArrayList<>();
     String source = w.source();
+    Set<String> rebuilt = rebuilt(rows);
+    Map<String, BigInteger> lastBalance = new HashMap<>();
     for (CryptoWalletTransfer t : rows) {
       LocalDate day = t.getAt().atZone(ZONE).toLocalDate();
       if (firstReading != null && !day.isBefore(firstReading)) {
         continue;
       }
-      if (t.getFeeWei() != null && t.getFeeWei().signum() > 0) {
+      String key = t.getContract() == null ? "" : t.getContract();
+      if (rebuilt.contains(key)) {
+        BigInteger before = lastBalance.getOrDefault(key, BigInteger.ZERO);
+        BigInteger change = t.getBalanceAfter().subtract(before);
+        lastBalance.put(key, t.getBalanceAfter());
+        if (change.signum() == 0) {
+          continue;
+        }
+        String asset = t.getContract() == null ? BscBalances.NATIVE : assetByContract.get(t.getContract());
+        CryptoWalletToken token = t.getContract() == null ? null : countedByContract.get(t.getContract());
+        if (asset == null || (token != null && token.getDecimals() == null) || (t.getContract() != null && token == null)) {
+          continue;
+        }
+        BigDecimal u = t.getContract() == null ? wei(change.abs()) : new BigDecimal(change.abs(), token.getDecimals());
+        if (u.compareTo(new BigDecimal("1e20")) >= 0) {
+          continue;
+        }
+        out.add(movement(source, change.signum() > 0 ? CryptoMovement.Kind.DEPOSIT : CryptoMovement.Kind.WITHDRAWAL, day,
+            asset, u.setScale(Math.min(18, Math.max(u.scale(), 0)), RoundingMode.DOWN),
+            "WALLETBAL:" + w.getId() + ":" + t.getRef()));
+        continue;
+      }
+      if (t.getFeeWei() != null && t.getFeeWei().signum() > 0 && !rebuilt.contains("")) {
         out.add(movement(source, CryptoMovement.Kind.FEE, day, BscBalances.NATIVE, wei(t.getFeeWei()),
             "WALLETFEE:" + w.getId() + ":" + t.getHash()));
       }
@@ -369,6 +536,59 @@ public class WalletHistory {
           "WALLETTX:" + w.getId() + ":" + t.getRef()));
     }
     return consistent(out);
+  }
+
+  /** the assets (contract, '' for BNB) whose every row has the balance after its block */
+  static Set<String> rebuilt(List<CryptoWalletTransfer> rows) {
+    Set<String> all = new HashSet<>();
+    Set<String> missing = new HashSet<>();
+    for (CryptoWalletTransfer t : rows) {
+      String key = t.getContract() == null ? "" : t.getContract();
+      all.add(key);
+      if (t.getBalanceAfter() == null) {
+        missing.add(key);
+      }
+    }
+    all.removeAll(missing);
+    return all;
+  }
+
+  /** the euro price a unit of the tokens of the history, from the user's own swaps, by asset and day */
+  public static Map<String, NavigableMap<LocalDate, BigDecimal>> swapPrices(List<CryptoWalletTransfer> rows,
+                                                                          Map<String, CryptoWalletToken> byContract,
+                                                                          Map<String, String> assetByContract,
+                                                                          Map<String, String> listed,
+                                                                          Map<String, NavigableMap<LocalDate, BigDecimal>> stored) {
+    Map<String, List<WalletPrices.Leg>> legs = new HashMap<>();
+    Map<String, LocalDate> days = new HashMap<>();
+    for (CryptoWalletTransfer t : rows) {
+      if (t.getRaw() == null || t.getRaw().signum() == 0) {
+        continue;
+      }
+      String asset;
+      BigDecimal u;
+      if (t.getContract() == null) {
+        asset = BscBalances.NATIVE;
+        u = wei(t.getRaw());
+      } else {
+        CryptoWalletToken token = byContract.get(t.getContract());
+        asset = assetByContract.get(t.getContract());
+        if (token == null || asset == null || token.getDecimals() == null) {
+          continue;
+        }
+        u = new BigDecimal(t.getRaw(), token.getDecimals());
+      }
+      String tx = t.getWalletId() + ":" + t.getHash();
+      legs.computeIfAbsent(tx, k -> new ArrayList<>()).add(new WalletPrices.Leg(asset, u, CryptoWalletTransfer.IN.equals(t.getDirection())));
+      days.put(tx, t.getAt().atZone(ZONE).toLocalDate());
+    }
+    List<String> quotes = new ArrayList<>(List.of(BscBalances.NATIVE));
+    for (String q : List.of("WBNB", "BUSD", "USDT", "USDC")) {
+      if (listed.containsKey(q)) {
+        quotes.add(q);
+      }
+    }
+    return WalletPrices.implied(legs, days, quotes, stored);
   }
 
   /** the movements of the assets whose units never go below zero (a little dust aside), in the order given */
@@ -407,9 +627,9 @@ public class WalletHistory {
     return m;
   }
 
-  /** the decimals of the counted tokens that miss them, from the node (a read of the contract) */
+  /** the decimals of the tokens of the history that miss them, from the node (a read of the contract) */
   void fillDecimals() {
-    for (CryptoWalletToken t : counted()) {
+    for (CryptoWalletToken t : inHistory()) {
       if (t.getDecimals() == null) {
         try {
           t.setDecimals(bsc.decimalsOf(t.contract()));

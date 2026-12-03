@@ -68,7 +68,7 @@ public class CryptoWallets {
    */
   public record TokenView(String chain, String contract, String symbol, String name, String verdict, String reason,
                           String choice, boolean counted, boolean illiquid, String asset, String priceId,
-                          BigDecimal liquidityUsd, BigDecimal volumeUsd) {
+                          BigDecimal liquidityUsd, BigDecimal volumeUsd, boolean inHistory, String units) {
   }
 
   public record TokenChoice(String choice) {
@@ -94,6 +94,7 @@ public class CryptoWallets {
   private final WalletHistory history;
   private final CryptoWalletTransferRepository transfers;
   private final CryptoWalletTokenRepository tokens;
+  private final CryptoWalletUnitsRepository units;
   private final TransactionTemplate tx;
   private final boolean enabled;
   private final Map<String, ReentrantLock> locks = new ConcurrentHashMap<>();
@@ -101,7 +102,7 @@ public class CryptoWallets {
   public CryptoWallets(CryptoWalletRepository wallets, CryptoWalletBalanceRepository balances, BscBalances bsc,
                        CryptoPrices prices, UserRepository users, WalletHistory history,
                        CryptoWalletTransferRepository transfers, CryptoWalletTokenRepository tokens,
-                       PlatformTransactionManager transactions,
+                       CryptoWalletUnitsRepository units, PlatformTransactionManager transactions,
                        @Value("${app.crypto.wallets.enabled:true}") boolean enabled) {
     this.wallets = wallets;
     this.balances = balances;
@@ -111,6 +112,7 @@ public class CryptoWallets {
     this.history = history;
     this.transfers = transfers;
     this.tokens = tokens;
+    this.units = units;
     this.tx = new TransactionTemplate(transactions);
     this.enabled = enabled;
   }
@@ -141,8 +143,13 @@ public class CryptoWallets {
 
   private List<TokenView> tokenViews() {
     List<CryptoWalletToken> all = tokens.findAllByOrderBySymbolAsc();
-    List<CryptoWalletToken> counted = all.stream().filter(CryptoWalletToken::counted).toList();
-    Map<String, String> listed = history.listed();
+    List<CryptoWalletToken> history = all.stream().filter(CryptoWalletToken::inHistory).toList();
+    Map<String, String> listed = this.history.listed();
+    // the worst check of a token over the wallets: UNREADABLE, REBUILT, RECONCILED
+    Map<String, String> checks = new HashMap<>();
+    for (CryptoWalletUnits u : units.findAllByOrderByWalletIdAscContractAsc()) {
+      checks.merge(u.getContract(), u.getStatus(), (a, b) -> rank(a) >= rank(b) ? a : b);
+    }
     List<TokenView> out = new ArrayList<>();
     for (CryptoWalletToken t : all) {
       boolean c = t.counted();
@@ -150,9 +157,14 @@ public class CryptoWallets {
       out.add(new TokenView(t.getId().getChain(), t.contract(), t.getSymbol(), t.getName(),
           t.getVerdict() == null ? null : t.getVerdict().name(), t.getReason(),
           t.getChoice() == null ? null : t.getChoice().name(), c, illiquid,
-          c ? TokenRules.asset(t, listed, counted) : null, t.getPriceId(), t.getLiquidityUsd(), t.getVolumeUsd()));
+          t.inHistory() ? TokenRules.asset(t, listed, history) : null, t.getPriceId(), t.getLiquidityUsd(),
+          t.getVolumeUsd(), t.inHistory(), checks.get(t.contract())));
     }
     return out;
+  }
+
+  private static int rank(String status) {
+    return CryptoWalletUnits.UNREADABLE.equals(status) ? 2 : CryptoWalletUnits.REBUILT.equals(status) ? 1 : 0;
   }
 
   /** the user's say on a token: WHITELIST, SPAM, HIDDEN, or null (back to the server's verdict) */
@@ -265,13 +277,13 @@ public class CryptoWallets {
     Map<Long, List<CryptoWalletTransfer>> rows = new HashMap<>();
     transfers.findAllByOrderByWalletIdAscBlockAscIdAsc().forEach(
         t -> rows.computeIfAbsent(t.getWalletId(), k -> new ArrayList<>()).add(t));
-    List<CryptoWalletToken> counted = history.counted();
+    List<CryptoWalletToken> inHistory = history.inHistory();
     Map<String, String> listed = history.listed();
     Map<String, CryptoWalletToken> countedByContract = new HashMap<>();
     Map<String, String> assetByContract = new HashMap<>();
-    for (CryptoWalletToken t : counted) {
+    for (CryptoWalletToken t : inHistory) {
       countedByContract.put(t.contract(), t);
-      assetByContract.put(t.contract(), TokenRules.asset(t, listed, counted));
+      assetByContract.put(t.contract(), TokenRules.asset(t, listed, inHistory));
     }
     List<CryptoMovement> out = new ArrayList<>();
     for (CryptoWallet w : all) {
@@ -283,6 +295,37 @@ public class CryptoWallets {
       List<CryptoMovement> known = new ArrayList<>(stored);
       known.addAll(past);
       out.addAll(WalletMovements.of(w, readings, known));
+    }
+    return out;
+  }
+
+  /**
+   * the prices of the wallet tokens that no exchange holds ({@code exchangeAssets} are left to the market prices as
+   * they are): every past day from the market, else the own swaps, else 0, never from a later day ({@link WalletPrices})
+   */
+  @Transactional(readOnly = true)
+  public Map<String, NavigableMap<LocalDate, BigDecimal>> prices(Map<String, NavigableMap<LocalDate, BigDecimal>> stored,
+                                                                Set<String> exchangeAssets, LocalDate today) {
+    List<CryptoWalletToken> inHistory = history.inHistory();
+    if (inHistory.isEmpty()) {
+      return Map.of();
+    }
+    Map<String, String> listed = history.listed();
+    Map<String, CryptoWalletToken> byContract = new HashMap<>();
+    Map<String, String> assetByContract = new HashMap<>();
+    for (CryptoWalletToken t : inHistory) {
+      byContract.put(t.contract(), t);
+      assetByContract.put(t.contract(), TokenRules.asset(t, listed, inHistory));
+    }
+    Map<String, NavigableMap<LocalDate, BigDecimal>> implied = WalletHistory.swapPrices(
+        transfers.findAllByOrderByWalletIdAscBlockAscIdAsc(), byContract, assetByContract, listed, stored);
+    Map<String, NavigableMap<LocalDate, BigDecimal>> out = new HashMap<>();
+    for (CryptoWalletToken t : inHistory) {
+      String asset = assetByContract.get(t.contract());
+      if (asset == null || exchangeAssets.contains(asset) || BscBalances.NATIVE.equals(asset)) {
+        continue;
+      }
+      out.put(asset, WalletPrices.series(WalletPrices.market(asset, stored), implied.get(asset), today, t.counted()));
     }
     return out;
   }

@@ -77,6 +77,25 @@ public final class TokenRules {
     return tokens;
   }
 
+  /**
+   * the transfers of a wallet in an asset add up to its balance on the chain: tokens to the last raw unit (a
+   * millionth of what moved at most), BNB within 0.002 (the gas of a transaction the indexer did not give)
+   */
+  public static boolean reconciles(java.math.BigInteger fromTransfers, java.math.BigInteger onChain,
+                                   Collection<CryptoWalletTransfer> rows, boolean bnb) {
+    java.math.BigInteger diff = fromTransfers.subtract(onChain).abs();
+    if (bnb) {
+      return diff.compareTo(new java.math.BigInteger("2000000000000000")) <= 0;
+    }
+    java.math.BigInteger moved = java.math.BigInteger.ZERO;
+    for (CryptoWalletTransfer t : rows) {
+      if (t.getRaw() != null) {
+        moved = moved.add(t.getRaw());
+      }
+    }
+    return diff.compareTo(moved.divide(java.math.BigInteger.valueOf(1_000_000)).max(java.math.BigInteger.ONE)) <= 0;
+  }
+
   /** the verdict and its reason from the sources' answers */
   public static CryptoWalletToken.Verdict verdict(Checks c, StringBuilder reason) {
     if (c.honeypot()) {
