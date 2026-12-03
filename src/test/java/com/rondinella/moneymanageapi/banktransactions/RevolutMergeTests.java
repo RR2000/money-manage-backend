@@ -7,6 +7,7 @@ import java.time.LocalDateTime;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
 /** A Revolut statement merged into an account: the two file formats and the plan. Made-up rows only. */
 class RevolutMergeTests {
@@ -150,6 +151,22 @@ class RevolutMergeTests {
     List<RevolutMerge.Row> wrong = RevolutMerge.parse(SAVINGS.replace("€", "â‚¬").replace("\uFEFF", "ï»¿"));
     assertEquals(4, wrong.size());
     assertEquals(0, new BigDecimal("11500.35").compareTo(wrong.get(1).balance()));
+  }
+
+  @Test
+  void theInterestOfADayIsNeverTheOneOfAnotherDay() throws Exception {
+    // the account has the interest of July 9 only; July 10 has the same amount, one day later: it is missing, not
+    // ambiguous, because each says the day it is for
+    List<RevolutMerge.Row> rows = RevolutMerge.parse(SAVINGS);
+    List<RevolutMerge.Existing> existing = List.of(
+        new RevolutMerge.Existing(20, LocalDateTime.parse("2025-07-09T12:00:00"),
+            "Net Interest Paid to 'Savings Esempio' for Jul 9, 2025", new BigDecimal("0.35"), "EUR"));
+    RevolutMerge.Plan plan = RevolutMerge.plan(rows, existing, RevolutMerge.SAVINGS_PRODUCT);
+    assertEquals(20L, plan.matched().get(rows.get(1)));
+    assertEquals(List.of(rows.get(0), rows.get(2), rows.get(3)), plan.fresh());
+    assertEquals(List.of(), plan.ambiguous());
+    assertEquals("Jul 9, 2025", RevolutMerge.forDay("Net Interest Paid to 'X' for Jul 9, 2025"));
+    assertNull(RevolutMerge.forDay("Deposit to 'X'"));
   }
 
   @Test

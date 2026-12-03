@@ -101,6 +101,30 @@ class DegiroImportTests {
   }
 
   @Test
+  void theExecutionsAreListedAndOneCanBeTakenOut() throws Exception {
+    Account a = register();
+    trades(a, DegiroFiles.TRANSACTIONS_IT);
+    String json = mvc.perform(get("/api/brokers/transactions").header("Authorization", a.auth()))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+    var rows = JSON.readTree(json);
+    assertEquals(3, rows.size());
+    assertEquals("IE0000000011", rows.get(0).get("isin").asString());
+    assertEquals(DegiroFiles.ORDER_2, rows.get(1).get("orderId").asString());
+    mvc.perform(get("/api/brokers/transactions").param("isin", "IE0000000011").header("Authorization", a.auth()))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1));
+    long id = rows.get(2).get("id").asLong();
+    mvc.perform(delete("/api/brokers/transactions/{id}", id).header("Authorization", a.auth()))
+        .andExpect(status().isNoContent());
+    assertEquals(2, count(a, "broker_transaction"));
+    mvc.perform(delete("/api/brokers/transactions/{id}", id).header("Authorization", a.auth()))
+        .andExpect(status().isNotFound()).andExpect(jsonPath("$.code").value("TRANSACTION_NOT_FOUND"));
+    // another user cannot see them
+    Account b = register();
+    mvc.perform(get("/api/brokers/transactions").header("Authorization", b.auth()))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(0));
+  }
+
+  @Test
   void theAccountStatementKeepsUsdDividendsInUsdAndIsNotDoubled() throws Exception {
     Account a = register();
     // a dividend imported before as EUR (the old import wrote EUR on every row)

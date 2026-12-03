@@ -318,6 +318,13 @@ public final class RevolutMerge {
     if (!amount) {
       return false;
     }
+    // the daily interest of a savings account says the day it is for ("... for Dec 3, 2026"): two such rows are the
+    // same only for the same day, however close and equal they are
+    String rowFor = forDay(r.description());
+    String movementFor = forDay(e.description());
+    if (rowFor != null && movementFor != null && !rowFor.equals(movementFor)) {
+      return false;
+    }
     // calendar days, not hours: the statement with sections has only the day (the row is put at noon), so a movement
     // two days later in the evening is still within reach
     for (LocalDateTime t : Arrays.asList(r.started(), r.completed())) {
@@ -326,6 +333,14 @@ public final class RevolutMerge {
       }
     }
     return false;
+  }
+
+  private static final Pattern FOR_DAY = Pattern.compile("\\bfor ([A-Z][a-z]{2} \\d{1,2}, \\d{4})\\b");
+
+  /** the day a text says it is for ("Net Interest Paid to 'X' for Dec 3, 2026": "Dec 3, 2026"), else null */
+  static String forDay(String text) {
+    Matcher m = text == null ? null : FOR_DAY.matcher(text);
+    return m != null && m.find() ? m.group(1) : null;
   }
 
   /** the calendar days between a row and a movement (the closer of its started and completed day) */
