@@ -37,7 +37,8 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *   (after a restart too); in the background after a wallet is added, after the daily reading and when asked.</li>
  *   <li>Movements ({@link #movements}): the transfers before a wallet's first reading, of BNB and of the counted tokens
  *   only, DEPOSIT in and WITHDRAWAL out, and the gas the wallet paid as a FEE in BNB. Spam and the tokens not counted
- *   never become movements (no income, no value).</li>
+ *   never become movements (no income, no value). An asset whose units would go below zero (something the indexer
+ *   did not see) keeps no history at all: its cost is then its value at the first reading, as without an indexer.</li>
  *   <li>Counted tokens outside the list of {@link BscBalances} are read in every daily reading too, and priced by their
  *   price id (CoinGecko) or, whitelisted without one, at the DEX price in euro (through the USDT price of the day).</li>
  * </ul>
@@ -367,7 +368,27 @@ public class WalletHistory {
           units.setScale(Math.min(18, Math.max(units.scale(), 0)), RoundingMode.DOWN),
           "WALLETTX:" + w.getId() + ":" + t.getRef()));
     }
-    return out;
+    return consistent(out);
+  }
+
+  /** the movements of the assets whose units never go below zero (a little dust aside), in the order given */
+  static List<CryptoMovement> consistent(List<CryptoMovement> movements) {
+    Map<String, BigDecimal> units = new HashMap<>();
+    Map<String, BigDecimal> moved = new HashMap<>();
+    Set<String> broken = new HashSet<>();
+    for (CryptoMovement m : movements) {
+      BigDecimal u = CryptoPortfolio.in(m.getKind()) ? m.getUnits() : m.getUnits().negate();
+      BigDecimal now = units.merge(m.getAsset(), u, BigDecimal::add);
+      BigDecimal total = moved.merge(m.getAsset(), m.getUnits(), BigDecimal::add);
+      // dust: a millionth of what moved
+      if (now.signum() < 0 && now.abs().compareTo(total.multiply(new BigDecimal("0.000001"))) > 0) {
+        broken.add(m.getAsset());
+      }
+    }
+    if (!broken.isEmpty()) {
+      log.info("Wallet history: no history for {} (units below zero: a transfer the indexer did not give)", broken);
+    }
+    return movements.stream().filter(m -> !broken.contains(m.getAsset())).toList();
   }
 
   private static BigDecimal wei(BigInteger raw) {

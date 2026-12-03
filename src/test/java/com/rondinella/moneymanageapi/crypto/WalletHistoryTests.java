@@ -51,12 +51,18 @@ class WalletHistoryTests {
          {"category":"20","hash":"%s","blockNum":"0x6fad9a","blockTimeStamp":1620730831,"from":"%s","to":"%s",
           "value":"0x00000000000000000000000000000000000000000000001f7f8cc184a4f80000","contractAddress":"%s",
           "logIndex":7,"asset":"GOOD","name":"Good Token"},
+         {"category":"internal","hash":"%s","blockNum":"0x6fad9b","blockTimeStamp":1620730832,"from":"%s","to":"%s",
+          "value":"0x1","gasUsed":"0x5208","gasPrice":"0x12a05f200","traceIndex":3,"asset":"BNB","receiptsStatus":0},
          {"category":"721","hash":"%s","blockNum":"0x1","blockTimeStamp":1,"from":"%s","to":"%s","value":"0x1"}]}}
-        """.formatted(HASH1, WALLET, PAIR, HASH2, WALLET, PAIR, GOOD.toUpperCase().replace("0X", "0x"), HASH3, WALLET, PAIR);
+        """.formatted(HASH1, WALLET, PAIR, HASH2, WALLET, PAIR, GOOD.toUpperCase().replace("0X", "0x"), HASH2, WALLET, PAIR,
+            HASH3, WALLET, PAIR);
     BscIndexer.Page page = BscIndexer.parse(BscIndexer.result(body), WALLET, true);
     assertEquals("abc_1", page.pageKey());
-    // the NFT row is not read
-    assertEquals(2, page.transfers().size());
+    // the NFT row is not read; the internal BNB is, without a fee (the gas is on the external row)
+    assertEquals(3, page.transfers().size());
+    assertNull(page.transfers().get(2).getContract());
+    assertNull(page.transfers().get(2).getFeeWei());
+    assertEquals(BigInteger.ZERO, page.transfers().get(2).getRaw(), "a failed transaction moved nothing");
     CryptoWalletTransfer bnb = page.transfers().get(0);
     assertNull(bnb.getContract());
     assertEquals(new BigInteger("1000000000000000000"), bnb.getRaw());
@@ -136,6 +142,8 @@ class WalletHistoryTests {
     Instant may = Instant.parse("2021-05-10T10:00:00Z");
     Instant today = Instant.parse("2026-12-03T10:00:00Z");
     List<CryptoWalletTransfer> rows = List.of(
+        // 2 BNB in first (from an exchange)
+        t("0x" + "4".repeat(64), null, CryptoWalletTransfer.IN, 2_000_000_000_000_000_000L, null, may.minusSeconds(3600)),
         t(HASH1, null, CryptoWalletTransfer.OUT, 1_000_000_000_000_000_000L, 105_000_000_000_000L, may),
         t(HASH1, GOOD, CryptoWalletTransfer.IN, 2_500_000_000L, null, may),
         t(HASH2, AIRDROP, CryptoWalletTransfer.IN, 9_000, null, may),
@@ -145,18 +153,37 @@ class WalletHistoryTests {
     good.setDecimals(9);
     List<CryptoMovement> m = WalletHistory.movements(w, rows, LocalDate.of(2026, 12, 3), Map.of(GOOD, good),
         Map.of(GOOD, "GOOD"));
-    assertEquals(3, m.size(), m.stream().map(x -> x.getKind() + " " + x.getAsset()).toList().toString());
-    assertEquals(CryptoMovement.Kind.FEE, m.get(0).getKind());
-    assertEquals(0, new BigDecimal("0.000105").compareTo(m.get(0).getUnits()));
-    assertEquals(CryptoMovement.Kind.WITHDRAWAL, m.get(1).getKind());
-    assertEquals("BNB", m.get(1).getAsset());
-    assertEquals(0, BigDecimal.ONE.compareTo(m.get(1).getUnits()));
-    assertEquals(CryptoMovement.Kind.DEPOSIT, m.get(2).getKind());
-    assertEquals("GOOD", m.get(2).getAsset());
-    assertEquals(0, new BigDecimal("2.5").compareTo(m.get(2).getUnits()));
-    assertEquals("BSC main", m.get(2).getSource());
+    assertEquals(4, m.size(), m.stream().map(x -> x.getKind() + " " + x.getAsset()).toList().toString());
+    assertEquals(CryptoMovement.Kind.DEPOSIT, m.get(0).getKind());
+    assertEquals(CryptoMovement.Kind.FEE, m.get(1).getKind());
+    assertEquals(0, new BigDecimal("0.000105").compareTo(m.get(1).getUnits()));
+    assertEquals(CryptoMovement.Kind.WITHDRAWAL, m.get(2).getKind());
+    assertEquals("BNB", m.get(2).getAsset());
+    assertEquals(0, BigDecimal.ONE.compareTo(m.get(2).getUnits()));
+    assertEquals(CryptoMovement.Kind.DEPOSIT, m.get(3).getKind());
+    assertEquals("GOOD", m.get(3).getAsset());
+    assertEquals(0, new BigDecimal("2.5").compareTo(m.get(3).getUnits()));
+    assertEquals("BSC main", m.get(3).getSource());
     // the airdrop is no movement at all: no units, no income
     assertTrue(m.stream().noneMatch(x -> x.getKey().contains(AIRDROP)));
+  }
+
+  @Test
+  void anAssetThatWouldGoBelowZeroKeepsNoHistory() {
+    CryptoWallet w = new CryptoWallet();
+    w.setId(1L);
+    w.setChain("BSC");
+    w.setLabel("main");
+    Instant may = Instant.parse("2021-05-10T10:00:00Z");
+    CryptoWalletToken good = token(GOOD, "GOOD", CryptoWalletToken.Verdict.VALUED);
+    good.setDecimals(0);
+    List<CryptoWalletTransfer> rows = List.of(
+        // BNB: 1 out with nothing in before (the BNB a swap paid out was not seen)
+        t(HASH1, null, CryptoWalletTransfer.OUT, 1_000_000_000_000_000_000L, null, may),
+        t(HASH1, GOOD, CryptoWalletTransfer.IN, 5, null, may),
+        t(HASH2, GOOD, CryptoWalletTransfer.OUT, 5, null, may));
+    List<CryptoMovement> m = WalletHistory.movements(w, rows, null, Map.of(GOOD, good), Map.of(GOOD, "GOOD"));
+    assertEquals(List.of("GOOD", "GOOD"), m.stream().map(CryptoMovement::getAsset).toList());
   }
 
   @Test

@@ -16,7 +16,8 @@ import java.util.Map;
 
 /**
  * The transfers of a BSC address from NodeReal ({@code nr_getAssetTransfers}, its free plan): BNB moved by the
- * transactions themselves and BEP-20 tokens, in and out, in block windows below the indexer's limit (2,000,000), page
+ * transactions themselves (external) and by contracts (internal: the BNB a DEX swap pays out), and BEP-20 tokens, in
+ * and out, in block windows below the indexer's limit (2,000,000), page
  * by page. Read only, by the server, with the key of {@code MONEY_NODEREAL_API_KEY}; no key: not configured. The key
  * is part of the URL and is never logged.
  */
@@ -70,7 +71,7 @@ public class BscIndexer {
 
   /** a page of the transfers of {@code address} in {@code from..to} (both included), out or in */
   public Page page(String address, long from, long to, boolean out, String pageKey) throws IOException {
-    String params = "{\"category\":[\"external\",\"20\"],\"fromBlock\":\"0x" + Long.toHexString(from)
+    String params = "{\"category\":[\"external\",\"internal\",\"20\"],\"fromBlock\":\"0x" + Long.toHexString(from)
         + "\",\"toBlock\":\"0x" + Long.toHexString(to) + "\",\"" + (out ? "fromAddress" : "toAddress") + "\":\""
         + address + "\",\"order\":\"asc\",\"maxCount\":\"0x" + Integer.toHexString(PAGE) + "\""
         + (pageKey == null ? "" : ",\"pageKey\":\"" + pageKey.replaceAll("[^A-Za-z0-9_\\-]", "") + "\"") + "}";
@@ -120,7 +121,8 @@ public class BscIndexer {
       for (JsonNode t : items) {
         String category = text(t, "category");
         boolean token = "20".equals(category);
-        if (!token && !"external".equals(category)) {
+        boolean external = "external".equals(category);
+        if (!token && !external && !"internal".equals(category)) {
           continue;
         }
         String hash = text(t, "hash");
@@ -142,7 +144,10 @@ public class BscIndexer {
           names.putIfAbsent(x.getContract(), new String[] {text(t, "asset"), text(t, "name")});
         }
         x.setDirection(out ? CryptoWalletTransfer.OUT : CryptoWalletTransfer.IN);
-        x.setRaw(parseHex(text(t, "value")));
+        // a failed transaction moved nothing (its gas is paid all the same)
+        String status = text(t, "receiptsStatus");
+        boolean failed = status != null && (status.equals("0") || status.equals("0x0"));
+        x.setRaw(failed ? java.math.BigInteger.ZERO : parseHex(text(t, "value")));
         x.setCounterparty(out ? to : from);
         String index = text(t, "logIndex") != null ? text(t, "logIndex") : text(t, "traceIndex");
         x.setRef(x.getHash() + ":" + (index == null ? "" : index) + ":" + category + ":" + x.getDirection()
@@ -151,7 +156,7 @@ public class BscIndexer {
           x.setRef(x.getRef().substring(0, 160));
         }
         // the gas of a transaction the address sent: on its BNB row (value or not)
-        if (out && !token && address.equals(from)) {
+        if (out && external && address.equals(from)) {
           BigInteger gasUsed = parseHexOrNull(text(t, "gasUsed"));
           BigInteger gasPrice = parseHexOrNull(text(t, "gasPrice"));
           if (gasUsed != null && gasPrice != null) {
