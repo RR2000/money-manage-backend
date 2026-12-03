@@ -163,16 +163,50 @@ public final class CryptoPortfolio {
    * from another of the user's accounts, purchases paid from outside such as Revolut's) and went out to outside (euro
    * withdrawals, crypto withdrawals to no account of the user, sales paid out such as Revolut's), in euro of their day;
    * what moved between the user's accounts (in at the cost it carries, out at its value of the day); value and cost
-   * held, realised gain (sales and swaps; fees are a loss), income
+   * held, realised gain (sales and swaps; fees are a loss), income; DeFi ({@link DefiPositions}): the cost put into
+   * positions, the value that came back from them, the gain of the positions closed (apart from the realised gain of
+   * sales and swaps)
    */
   public record Account(String source, BigDecimal inOutside, BigDecimal outOutside, BigDecimal inFromOwn,
                         BigDecimal outToOwn, BigDecimal value, BigDecimal cost, BigDecimal unrealised,
-                        BigDecimal realised, BigDecimal income) {
+                        BigDecimal realised, BigDecimal income, BigDecimal defiIn, BigDecimal defiOut,
+                        BigDecimal defiRealised) {
   }
 
   /** every account up to {@code day} and, last, all of them together (source "ALL": the moves between them cancel) */
   public static List<Account> accounts(List<CryptoMovement> movements, Map<String, NavigableMap<LocalDate, BigDecimal>> prices,
                                        LocalDate day) {
+    return walk(movements, prices, day).accounts();
+  }
+
+  /** the DeFi positions up to {@code day}, with their cost, what came back and their gain when closed */
+  public static List<DefiPositions.Position> positions(List<CryptoMovement> movements,
+                                                       Map<String, NavigableMap<LocalDate, BigDecimal>> prices,
+                                                       LocalDate day) {
+    return walk(movements, prices, day).positions();
+  }
+
+  private record Walk(List<Account> accounts, List<DefiPositions.Position> positions) {
+  }
+
+  /** a position while walking: cost in, value back, days, assets, the account of its last return */
+  private static final class Pos {
+    BigDecimal cost = BigDecimal.ZERO;
+    BigDecimal returned = BigDecimal.ZERO;
+    LocalDate first;
+    LocalDate last;
+    LocalDate lastSend;
+    LocalDate lastReturn;
+    String returnSource;
+    final java.util.Set<String> assetsIn = new java.util.TreeSet<>();
+    final java.util.Set<String> assetsOut = new java.util.TreeSet<>();
+    int sends;
+    int returns;
+  }
+
+  private static Walk walk(List<CryptoMovement> movements, Map<String, NavigableMap<LocalDate, BigDecimal>> prices,
+                           LocalDate day) {
+    Map<String, Pos> positions = new TreeMap<>();
     Pricer pricer = new Pricer(movements, prices);
     Map<CryptoMovement, CryptoMovement> transfers = transfers(movements);
     java.util.Set<CryptoMovement> withdrawalsMatched = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
@@ -185,7 +219,7 @@ public final class CryptoPortfolio {
       if (m.getDay().isAfter(day)) {
         break;
       }
-      BigDecimal[] a = acc.computeIfAbsent(m.getSource(), k -> zeros(6));
+      BigDecimal[] a = acc.computeIfAbsent(m.getSource(), k -> zeros(9));
       String k = m.getSource() + "|" + m.getAsset();
       BigDecimal u = units.getOrDefault(k, BigDecimal.ZERO);
       BigDecimal c = cost.getOrDefault(k, BigDecimal.ZERO);
@@ -194,7 +228,17 @@ public final class CryptoPortfolio {
       if (in(kind)) {
         BigDecimal value = pricer.value(m);
         CryptoMovement from = transfers.get(m);
-        if (from != null && withdrawnCost.containsKey(from)) {
+        if (m.getPosition() != null) {
+          Pos p = positions.computeIfAbsent(m.getPosition(), x -> new Pos());
+          p.returned = p.returned.add(value);
+          p.returns++;
+          p.lastReturn = m.getDay();
+          p.returnSource = m.getSource();
+          p.first = p.first == null ? m.getDay() : p.first;
+          p.last = m.getDay();
+          p.assetsIn.add(m.getAsset());
+          a[7] = a[7].add(value);
+        } else if (from != null && withdrawnCost.containsKey(from)) {
           value = withdrawnCost.get(from);
           a[2] = a[2].add(value);
         } else if (kind == CryptoMovement.Kind.DEPOSIT || (kind == CryptoMovement.Kind.BUY && m.getTradedAt() == null && !euro)) {
@@ -218,6 +262,15 @@ public final class CryptoPortfolio {
         }
       } else if (kind == CryptoMovement.Kind.FEE) {
         a[4] = a[4].subtract(out);
+      } else if (m.getPosition() != null) {
+        Pos p = positions.computeIfAbsent(m.getPosition(), x -> new Pos());
+        p.cost = p.cost.add(out);
+        p.sends++;
+        p.lastSend = m.getDay();
+        p.first = p.first == null ? m.getDay() : p.first;
+        p.last = m.getDay();
+        p.assetsOut.add(m.getAsset());
+        a[6] = a[6].add(out);
       } else {
         withdrawnCost.put(m, out);
         if (withdrawalsMatched.contains(m)) {
@@ -227,6 +280,18 @@ public final class CryptoPortfolio {
         }
       }
     }
+    List<DefiPositions.Position> positionList = new ArrayList<>();
+    positions.forEach((contract, p) -> {
+      boolean closed = p.lastReturn != null && (p.lastSend == null || !p.lastSend.isAfter(p.lastReturn));
+      BigDecimal gain = closed ? p.returned.subtract(p.cost) : null;
+      if (closed && p.returnSource != null) {
+        BigDecimal[] a = acc.computeIfAbsent(p.returnSource, k -> zeros(9));
+        a[8] = a[8].add(gain);
+      }
+      positionList.add(new DefiPositions.Position(contract, null, null, null, p.first, p.last, s2(p.cost),
+          s2(p.returned), gain == null ? null : s2(gain), closed ? DefiPositions.State.CLOSED : DefiPositions.State.OPEN,
+          List.copyOf(p.assetsIn), List.copyOf(p.assetsOut), p.sends, p.returns));
+    });
     Map<String, BigDecimal[]> held = new TreeMap<>();
     units.forEach((k, u) -> {
       String[] parts = k.split("\\|", 2);
@@ -238,26 +303,28 @@ public final class CryptoPortfolio {
       }
     });
     List<Account> out = new ArrayList<>();
-    BigDecimal[] all = zeros(8);
+    BigDecimal[] all = zeros(9);
+    BigDecimal[] allHeld = zeros(2);
     for (Map.Entry<String, BigDecimal[]> e : acc.entrySet()) {
       BigDecimal[] a = e.getValue();
       BigDecimal[] h = held.getOrDefault(e.getKey(), zeros(2));
       out.add(account(e.getKey(), a, h));
-      for (int i = 0; i < 6; i++) {
+      for (int i = 0; i < 9; i++) {
         all[i] = all[i].add(a[i]);
       }
-      all[6] = all[6].add(h[0]);
-      all[7] = all[7].add(h[1]);
+      allHeld[0] = allHeld[0].add(h[0]);
+      allHeld[1] = allHeld[1].add(h[1]);
     }
     // together: the moves between the accounts are neither in nor out
-    out.add(account("ALL", new BigDecimal[] {all[0], all[1], BigDecimal.ZERO, BigDecimal.ZERO, all[4], all[5]},
-        new BigDecimal[] {all[6], all[7]}));
-    return out;
+    all[2] = BigDecimal.ZERO;
+    all[3] = BigDecimal.ZERO;
+    out.add(account("ALL", all, allHeld));
+    return new Walk(out, positionList);
   }
 
   private static Account account(String source, BigDecimal[] a, BigDecimal[] h) {
     return new Account(source, s2(a[0]), s2(a[1]), s2(a[2]), s2(a[3]), s2(h[0]), s2(h[1]), s2(h[0].subtract(h[1])),
-        s2(a[4]), s2(a[5]));
+        s2(a[4]), s2(a[5]), s2(a[7]), s2(a[6]), s2(a[8]));
   }
 
   private static BigDecimal[] zeros(int n) {
@@ -277,11 +344,11 @@ public final class CryptoPortfolio {
   static Map<CryptoMovement, CryptoMovement> transfers(List<CryptoMovement> movements) {
     Map<CryptoMovement, CryptoMovement> out = new java.util.IdentityHashMap<>();
     List<CryptoMovement> withdrawals = new ArrayList<>(movements.stream()
-        .filter(m -> m.getKind() == CryptoMovement.Kind.WITHDRAWAL).sorted(Comparator.comparing(CryptoMovement::getDay))
-        .toList());
+        .filter(m -> m.getKind() == CryptoMovement.Kind.WITHDRAWAL && m.getPosition() == null)
+        .sorted(Comparator.comparing(CryptoMovement::getDay)).toList());
     List<CryptoMovement> deposits = new ArrayList<>(movements.stream()
-        .filter(m -> m.getKind() == CryptoMovement.Kind.DEPOSIT).sorted(Comparator.comparing(CryptoMovement::getDay))
-        .toList());
+        .filter(m -> m.getKind() == CryptoMovement.Kind.DEPOSIT && m.getPosition() == null)
+        .sorted(Comparator.comparing(CryptoMovement::getDay)).toList());
     // 1. the same chain transaction (between the user's wallets)
     for (CryptoMovement d : new ArrayList<>(deposits)) {
       if (d.getChainTx() == null) {

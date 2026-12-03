@@ -98,12 +98,23 @@ public class CryptoWallets {
   private final TransactionTemplate tx;
   private final boolean enabled;
   private final Map<String, ReentrantLock> locks = new ConcurrentHashMap<>();
+  private final CryptoAddressRepository addresses;
+  /** whether the views count the DeFi positions unless asked otherwise ({@code ?defi=}) */
+  private final boolean defi;
+
+  public boolean defiByDefault() {
+    return defi;
+  }
 
   public CryptoWallets(CryptoWalletRepository wallets, CryptoWalletBalanceRepository balances, BscBalances bsc,
                        CryptoPrices prices, UserRepository users, WalletHistory history,
                        CryptoWalletTransferRepository transfers, CryptoWalletTokenRepository tokens,
                        CryptoWalletUnitsRepository units, PlatformTransactionManager transactions,
-                       @Value("${app.crypto.wallets.enabled:true}") boolean enabled) {
+                       CryptoAddressRepository addresses,
+                       @Value("${app.crypto.wallets.enabled:true}") boolean enabled,
+                       @Value("${app.crypto.defi.enabled:false}") boolean defi) {
+    this.addresses = addresses;
+    this.defi = defi;
     this.wallets = wallets;
     this.balances = balances;
     this.bsc = bsc;
@@ -206,6 +217,12 @@ public class CryptoWallets {
    */
   @Transactional(readOnly = true)
   public TokenPerformance.Result performance(LocalDate today) {
+    return performance(today, defi);
+  }
+
+  /** the same, with the DeFi positions apart ({@code withDefi}) or counted as money in and out */
+  @Transactional(readOnly = true)
+  public TokenPerformance.Result performance(LocalDate today, boolean withDefi) {
     List<CryptoWalletToken> all = tokens.findAllByOrderBySymbolAsc();
     Map<String, CryptoWalletToken> byContract = new HashMap<>();
     all.forEach(t -> byContract.put(t.contract(), t));
@@ -238,8 +255,39 @@ public class CryptoWallets {
         held.merge(u.getContract(), u.getOnChain(), java.math.BigInteger::add);
       }
     }
-    return TokenPerformance.compute(transfers.findAllByOrderByWalletIdAscBlockAscIdAsc(), byContract, quotes, own,
-        stored, held, todayEur);
+    List<CryptoWalletTransfer> rows = transfers.findAllByOrderByWalletIdAscBlockAscIdAsc();
+    return TokenPerformance.compute(rows, byContract, quotes, own, stored, held, todayEur,
+        withDefi ? positions(rows) : Set.of());
+  }
+
+  /** the contracts the wallets put money into (DeFi positions, see {@link DefiPositions}) */
+  Set<String> positions(List<CryptoWalletTransfer> rows) {
+    Set<String> contracts = new java.util.HashSet<>();
+    addresses.findAll().forEach(a -> {
+      if (a.isContract()) {
+        contracts.add(a.getAddress());
+      }
+    });
+    if (contracts.isEmpty()) {
+      return Set.of();
+    }
+    Set<String> own = new java.util.HashSet<>();
+    wallets.findAll().forEach(w -> own.add(w.getAddress().toLowerCase(java.util.Locale.ROOT)));
+    Set<String> relevant = new java.util.HashSet<>();
+    bsc.tokens().forEach(t -> relevant.add(t.contract()));
+    tokens.findAll().forEach(t -> {
+      if (t.counted()) {
+        relevant.add(t.contract());
+      }
+    });
+    return DefiPositions.counterparties(rows, contracts, own, c -> c == null || relevant.contains(c));
+  }
+
+  /** the labels the chain gave the contracts, by address */
+  Map<String, CryptoAddress> addressBook() {
+    Map<String, CryptoAddress> out = new HashMap<>();
+    addresses.findAll().forEach(a -> out.put(a.getAddress(), a));
+    return out;
   }
 
   /** the asset name of each token of the history, by contract */
@@ -320,6 +368,11 @@ public class CryptoWallets {
 
   /** the readings of every wallet of the current user as movements (see {@link WalletMovements}) */
   List<CryptoMovement> movements(List<CryptoMovement> stored) {
+    return movements(stored, defi);
+  }
+
+  /** the same, the movements with the DeFi positions marked ({@code withDefi}) or not */
+  List<CryptoMovement> movements(List<CryptoMovement> stored, boolean withDefi) {
     List<CryptoWallet> all = wallets.findAllByOrderByIdAsc();
     if (all.isEmpty()) {
       return List.of();
@@ -338,11 +391,15 @@ public class CryptoWallets {
       assetByContract.put(t.contract(), TokenRules.asset(t, listed, inHistory));
     }
     List<CryptoMovement> out = new ArrayList<>();
+    List<CryptoWalletTransfer> every = new ArrayList<>();
+    rows.values().forEach(every::addAll);
+    Set<String> positions = withDefi ? positions(every) : Set.of();
     for (CryptoWallet w : all) {
       List<CryptoWalletBalance> readings = byWallet.getOrDefault(w.getId(), List.of());
       LocalDate first = readings.stream().map(CryptoWalletBalance::getDay).min(Comparator.naturalOrder()).orElse(null);
       List<CryptoMovement> past = WalletHistory.movements(w, rows.getOrDefault(w.getId(), List.of()), first,
           countedByContract, assetByContract);
+      DefiPositions.mark(past, positions);
       out.addAll(past);
       List<CryptoMovement> known = new ArrayList<>(stored);
       known.addAll(past);

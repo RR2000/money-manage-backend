@@ -73,6 +73,17 @@ public final class TokenPerformance {
                                Map<String, String> quotes, Set<String> own,
                                Map<String, NavigableMap<LocalDate, BigDecimal>> stored, Map<String, BigInteger> held,
                                Map<String, BigDecimal> todayEur) {
+    return compute(transfers, tokens, quotes, own, stored, held, todayEur, Set.of());
+  }
+
+  /**
+   * The same, with the contracts of the DeFi positions ({@code positions}, see {@link DefiPositions}): what went into
+   * them or came back from them is not money from or to outside the wallets.
+   */
+  public static Result compute(List<CryptoWalletTransfer> transfers, Map<String, CryptoWalletToken> tokens,
+                               Map<String, String> quotes, Set<String> own,
+                               Map<String, NavigableMap<LocalDate, BigDecimal>> stored, Map<String, BigInteger> held,
+                               Map<String, BigDecimal> todayEur, Set<String> positions) {
     Map<String, List<CryptoWalletTransfer>> byTx = new LinkedHashMap<>();
     transfers.forEach(t -> byTx.computeIfAbsent(t.getWalletId() + ":" + t.getHash(), k -> new ArrayList<>()).add(t));
     Map<String, Acc> acc = new HashMap<>();
@@ -111,7 +122,8 @@ public final class TokenPerformance {
         boolean in = CryptoWalletTransfer.IN.equals(t.getDirection());
         quoteEur = in ? quoteEur.add(eur) : quoteEur.subtract(eur);
         // money from or to outside the wallets: a quote moved alone, with an address that is not one of them
-        if (legsOnlyQuotes(legs, quotes) && t.getCounterparty() != null && !own.contains(t.getCounterparty())) {
+        if (legsOnlyQuotes(legs, quotes) && t.getCounterparty() != null && !own.contains(t.getCounterparty())
+            && !positions.contains(t.getCounterparty().toLowerCase(java.util.Locale.ROOT))) {
           if (in) {
             deposits++;
             if (p == null) {
