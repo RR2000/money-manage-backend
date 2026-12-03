@@ -93,15 +93,15 @@ class WalletHistoryTests {
   @Test
   void theVerdictFromWhatTheSourcesSaid() {
     StringBuilder r = new StringBuilder();
-    assertEquals(CryptoWalletToken.Verdict.SPAM, TokenRules.verdict(new TokenRules.Checks(true, false, "x", null, null, null), r));
+    assertEquals(CryptoWalletToken.Verdict.SPAM, TokenRules.verdict(new TokenRules.Checks(true, false, "x", null, null, null, true), r));
     assertEquals("HONEYPOT", r.toString());
     assertEquals(CryptoWalletToken.Verdict.UNPRICED,
-        TokenRules.verdict(new TokenRules.Checks(false, false, null, new BigDecimal("1e6"), new BigDecimal("1e6"), BigDecimal.ONE), new StringBuilder()));
+        TokenRules.verdict(new TokenRules.Checks(false, false, null, new BigDecimal("1e6"), new BigDecimal("1e6"), BigDecimal.ONE, true), new StringBuilder()));
     // a price id, big reserves but no trading (the case of an old meme token): illiquid
     assertEquals(CryptoWalletToken.Verdict.ILLIQUID, TokenRules.verdict(new TokenRules.Checks(false, false, "kabosu",
-        new BigDecimal("1609511.36"), new BigDecimal("2.87"), new BigDecimal("2.4e-9")), new StringBuilder()));
+        new BigDecimal("1609511.36"), new BigDecimal("2.87"), new BigDecimal("2.4e-9"), true), new StringBuilder()));
     assertEquals(CryptoWalletToken.Verdict.VALUED, TokenRules.verdict(new TokenRules.Checks(false, false, "good",
-        new BigDecimal("80000"), new BigDecimal("5000"), BigDecimal.ONE), new StringBuilder()));
+        new BigDecimal("80000"), new BigDecimal("5000"), BigDecimal.ONE, true), new StringBuilder()));
   }
 
   @Test
@@ -163,6 +163,7 @@ class WalletHistoryTests {
   void theChecksOfTheSourcesFromRecordedAnswers() {
     TokenChecks c = new TokenChecks("https://goplus.test/?c=", "https://gt.test/");
     c.pauseMs = 0;
+    c.busyWaitMs = 0;
     c.get = url -> url.startsWith("https://goplus.test")
         ? new TokenChecks.Reply(200, "{\"code\":1,\"result\":{\"" + GOOD + "\":{\"is_honeypot\":\"0\",\"is_airdrop_scam\":\"0\"}}}")
         : new TokenChecks.Reply(200, "{\"data\":{\"attributes\":{\"coingecko_coin_id\":\"good-token\",\"price_usd\":\"0.5\","
@@ -172,11 +173,22 @@ class WalletHistoryTests {
     assertEquals("good-token", r.priceId());
     assertEquals(0, new BigDecimal("123456.789").compareTo(r.liquidityUsd()));
     assertEquals(0, new BigDecimal("4321.5").compareTo(r.volumeUsd()));
-    // a source that does not answer: unknown, not spam
-    c.get = url -> new TokenChecks.Reply(-1, null);
+    assertTrue(r.complete());
+    // a source that does not answer: unknown, not spam, and incomplete (judged again later), after two more calls
+    java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+    c.get = url -> {
+      calls.incrementAndGet();
+      return url.startsWith("https://gt.test") ? new TokenChecks.Reply(429, "") : new TokenChecks.Reply(-1, null);
+    };
     TokenRules.Checks none = c.check(GOOD);
     assertFalse(none.honeypot());
     assertNull(none.priceId());
+    assertFalse(none.complete());
+    assertEquals(6, calls.get());
+    // a token GeckoTerminal does not know (404) is a complete answer: no price
+    c.get = url -> url.startsWith("https://gt.test") ? new TokenChecks.Reply(404, "{}")
+        : new TokenChecks.Reply(200, "{\"code\":1,\"result\":{}}");
+    assertTrue(c.check(GOOD).complete());
     assertThrows(IllegalArgumentException.class, () -> c.check("https://evil.example"));
     assertTrue(JSON != null);
   }

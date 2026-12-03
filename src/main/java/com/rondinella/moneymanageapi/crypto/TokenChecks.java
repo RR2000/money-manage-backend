@@ -22,7 +22,8 @@ import java.util.function.Function;
  *   <li>GoPlus token security: the honeypot and airdrop-scam flags.</li>
  *   <li>GeckoTerminal: the DEX price, liquidity and volume of the last day, and the CoinGecko id of the token.</li>
  * </ul>
- * A source that does not answer leaves its part unknown (null / false).
+ * A busy source (429, 5xx, no answer) is called again after what it asks (or a minute), twice at most; one that still
+ * does not answer leaves the checks incomplete: the token is judged again at the next run.
  */
 @Slf4j
 @Component
@@ -40,7 +41,9 @@ public class TokenChecks {
   private final String geckoTerminal;
   /** a GET (tests give their recorded answers) */
   Function<String, Reply> get = this::fetch;
-  long pauseMs = 3000;
+  long pauseMs = 7000;
+  /** when a source is busy and does not say how long to wait */
+  long busyWaitMs = 60_000;
 
   public TokenChecks(@Value("${app.crypto.wallets.tokens.goplus-url:" + GOPLUS_URL + "}") String goplus,
                      @Value("${app.crypto.wallets.tokens.geckoterminal-url:" + GECKOTERMINAL_URL + "}") String geckoTerminal) {
@@ -55,7 +58,8 @@ public class TokenChecks {
     }
     boolean honeypot = false;
     boolean scam = false;
-    Reply g = get.apply(goplus + contract);
+    Reply g = patient(goplus + contract);
+    boolean complete = g.status() == 200;
     if (g.status() == 200) {
       JsonNode r = node(g.body()).path("result").path(contract);
       honeypot = "1".equals(r.path("is_honeypot").asString(""));
@@ -68,7 +72,8 @@ public class TokenChecks {
     BigDecimal liquidity = null;
     BigDecimal volume = null;
     BigDecimal price = null;
-    Reply t = get.apply(geckoTerminal + contract);
+    Reply t = patient(geckoTerminal + contract);
+    complete &= t.status() == 200 || t.status() == 404;
     if (t.status() == 200) {
       JsonNode a = node(t.body()).path("data").path("attributes");
       String id = a.path("coingecko_coin_id").asString("");
@@ -80,7 +85,17 @@ public class TokenChecks {
       log.info("Token checks: GeckoTerminal HTTP {} for {}", t.status(), contract);
     }
     pause();
-    return new TokenRules.Checks(honeypot, scam, priceId, liquidity, volume, price);
+    return new TokenRules.Checks(honeypot, scam, priceId, liquidity, volume, price, complete);
+  }
+
+  /** a GET, called again when the source is busy */
+  private Reply patient(String url) {
+    Reply r = get.apply(url);
+    for (int i = 0; i < 2 && (r.status() == 429 || r.status() >= 500 || r.status() < 0); i++) {
+      sleep(busyWaitMs);
+      r = get.apply(url);
+    }
+    return r;
   }
 
   private static JsonNode node(String body) {
@@ -120,11 +135,15 @@ public class TokenChecks {
   }
 
   private void pause() {
-    if (pauseMs <= 0) {
+    sleep(pauseMs);
+  }
+
+  private static void sleep(long ms) {
+    if (ms <= 0) {
       return;
     }
     try {
-      Thread.sleep(pauseMs);
+      Thread.sleep(ms);
     } catch (InterruptedException e) {
       Thread.currentThread().interrupt();
     }

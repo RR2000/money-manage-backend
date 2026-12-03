@@ -37,9 +37,12 @@ public final class TokenRules {
   private TokenRules() {
   }
 
-  /** what the read-only sources said of a token; nulls: not known */
+  /**
+   * what the read-only sources said of a token; nulls: not known; complete: every source answered (false: judge it
+   * again later, a busy source is no verdict)
+   */
   public record Checks(boolean honeypot, boolean scamListed, String priceId, BigDecimal liquidityUsd,
-                       BigDecimal volumeUsd, BigDecimal priceUsd) {
+                       BigDecimal volumeUsd, BigDecimal priceUsd, boolean complete) {
   }
 
   /** a link or a call to act in the name or the symbol */
