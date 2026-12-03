@@ -39,6 +39,26 @@ public class BrokerTransactionService {
     this.bankTransactionService = bankTransactionService;
   }
 
+  /** One execution as the API shows it: what was imported, never converted. */
+  public record View(long id, Timestamp datetime, String isin, String description, BigDecimal quantity,
+                     BigDecimal price, BigDecimal fee, String currency, String feeCurrency, String orderId) {
+  }
+
+  /** The executions, oldest first (by moment, then id); only those of {@code isin} when given. */
+  public List<View> list(String isin) {
+    List<BrokerTransaction> rows = isin == null || isin.isBlank() ? brokerTransactionRepository.findAllByOrderByDatetimeAscIdAsc()
+        : brokerTransactionRepository.findByIsinOrderByDatetime(isin.strip());
+    return rows.stream().map(t -> new View(t.getId(), t.getDatetime(), t.getIsin(), t.getDescription(), t.getQuantity(),
+        t.getStockPrice(), t.getFee(), t.getCurrency(), t.getFeeCurrency(), t.getOrderId())).toList();
+  }
+
+  /** One execution deleted; 404 when it is not there. */
+  public void delete(long id) {
+    BrokerTransaction t = brokerTransactionRepository.findById(id)
+        .orElseThrow(() -> new ApiError(HttpStatus.NOT_FOUND, "TRANSACTION_NOT_FOUND", "TRANSACTION_NOT_FOUND"));
+    brokerTransactionRepository.delete(t);
+  }
+
   public List<String> findAllIsin() {
     return brokerTransactionRepository.findDistinctIsin();
   }

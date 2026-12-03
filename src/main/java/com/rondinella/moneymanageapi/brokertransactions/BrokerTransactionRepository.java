@@ -12,6 +12,8 @@ import java.util.List;
 public interface BrokerTransactionRepository extends JpaRepository<BrokerTransaction, Long> {
   List<BrokerTransaction> findByIsinOrderByDatetime(String isin);
 
+  List<BrokerTransaction> findAllByOrderByDatetimeAscIdAsc();
+
   /** The executions of an ISIN at one moment: where a row of a file is looked for before adding it. */
   List<BrokerTransaction> findByIsinAndDatetimeOrderByIdAsc(String isin, Timestamp datetime);
 
