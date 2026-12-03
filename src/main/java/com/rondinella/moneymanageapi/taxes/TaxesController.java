@@ -35,6 +35,18 @@ public class TaxesController {
     return taxes.overview(today());
   }
 
+  /** which crypto disposals count as taxable, and the class of each asset of the user */
+  @GetMapping("/crypto-rule")
+  public Taxes.CryptoRuleView cryptoRule() {
+    return taxes.cryptoRuleView();
+  }
+
+  /** the crypto tax rule set by the user: {"cryptoToEmt": bool, "cryptoToOtherStable": bool} */
+  @PutMapping("/crypto-rule")
+  public Taxes.CryptoRuleView setCryptoRule(@RequestBody Taxes.CryptoRuleRequest request) {
+    return taxes.setCryptoRule(request);
+  }
+
   @PutMapping("/regimes/{source}")
   public Taxes.RegimeView setRegime(@PathVariable String source, @RequestBody Taxes.RegimeRequest request) {
     return taxes.setRegime(source, request);

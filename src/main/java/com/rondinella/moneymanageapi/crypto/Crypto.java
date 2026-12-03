@@ -2,6 +2,7 @@ package com.rondinella.moneymanageapi.crypto;
 
 import com.rondinella.moneymanageapi.common.ApiError;
 import com.rondinella.moneymanageapi.networth.NetWorth;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -28,6 +29,7 @@ import java.util.stream.Collectors;
  * the exchanges merged in (only the rows not there yet are added); the watch-only wallets count from their first
  * reading ({@link CryptoWallets}). Prices: {@link CryptoPrices}.
  */
+@Slf4j
 @Service
 public class Crypto {
 
@@ -117,6 +119,19 @@ public class Crypto {
     Map<String, Integer> byKind = new TreeMap<>();
     rows.forEach(m -> byKind.merge(m.getKind().name(), 1, Integer::sum));
     int added = 0;
+    if (!dryRun) {
+      // the rows already there get the time of their trade when the file has it (imported before it was kept)
+      Set<String> withoutTime = new HashSet<>(movements.findKeysWithoutTime());
+      int timed = 0;
+      for (CryptoMovement m : rows) {
+        if (m.getTradedAt() != null && withoutTime.contains(m.getKey())) {
+          timed += movements.setTradedAt(m.getKey(), m.getTradedAt());
+        }
+      }
+      if (timed > 0) {
+        log.info("Crypto import: the time of the trade set on {} rows already there", timed);
+      }
+    }
     if (!dryRun && !fresh.isEmpty()) {
       movements.saveAllAndFlush(fresh);
       prices.register(fresh.stream().map(CryptoMovement::getAsset).collect(Collectors.toSet()));

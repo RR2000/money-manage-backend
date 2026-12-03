@@ -201,4 +201,69 @@ class TaxesTests {
     assertTrue(open.get("liabilities").get(0).get("manual").asBoolean());
     same("65.50", open.get("open"));
   }
+
+  private static JsonNode operation(JsonNode taxes, String op) {
+    for (JsonNode o : taxes.get("cryptoOperations")) {
+      if (o.get("operation").asString().equals(op)) {
+        return o;
+      }
+    }
+    throw new AssertionError(op + " not in " + taxes.get("cryptoOperations"));
+  }
+
+  @Test
+  void theCryptoRuleDecidesWhichExchangesAreTaxable() throws Exception {
+    String auth = register();
+    // the made-up Binance history of CryptoFiscalTests, and the USDC sold for 250 EUR as well (no stored prices in the
+    // tests: each coin is priced by its trade for euro that day)
+    String history = com.rondinella.moneymanageapi.crypto.CryptoFiscalTests.HISTORY
+        + "\"1\",\"2026-03-01 09:55:00\",\"Spot\",\"Transaction Sold\",\"USDC\",\"-277.7777777\",\"\"\n"
+        + "\"1\",\"2026-03-01 09:55:00\",\"Spot\",\"Transaction Revenue\",\"EUR\",\"250\",\"\"\n";
+    for (int i = 0; i < 2; i++) {
+      // the second time nothing is added
+      mvc.perform(multipart("/api/crypto/import")
+              .file(new MockMultipartFile("file", "binance.csv", "text/csv", history.getBytes(StandardCharsets.UTF_8)))
+              .param("source", "binance").param("dryRun", "false").header("Authorization", auth))
+          .andExpect(status().isOk()).andExpect(jsonPath("$.added").value(i == 0 ? 18 : 0));
+    }
+
+    // no setting: the Agenzia's reading; crypto to USDT and to USDC taxable (+50 each), BTC to ETH not
+    JsonNode rule = get(auth, "/api/taxes/crypto-rule");
+    assertTrue(rule.get("cryptoToEmt").asBoolean());
+    assertTrue(rule.get("cryptoToOtherStable").asBoolean());
+    assertFalse(rule.get("set").asBoolean());
+    assertFalse(rule.get("differsOnEmt").asBoolean());
+    assertTrue(rule.get("assets").toString().contains("{\"asset\":\"USDC\",\"assetClass\":\"EMT_STABLECOIN\"}"),
+        rule.toString());
+    assertTrue(rule.get("assets").toString().contains("{\"asset\":\"USDT\",\"assetClass\":\"OTHER_STABLECOIN\"}"));
+    JsonNode taxes = get(auth, "/api/taxes");
+    JsonNode crypto = taxes.get("liabilities").get(0);
+    assertEquals("CRYPTO", crypto.get("category").asString());
+    same("200", crypto.get("net"));
+    same("66.00", crypto.get("amount"));
+    assertTrue(operation(taxes, "CRYPTO_TO_OTHER_STABLE").get("taxable").asBoolean());
+    same("50", operation(taxes, "CRYPTO_TO_EMT").get("gains"));
+    JsonNode swap = operation(taxes, "CRYPTO_TO_CRYPTO");
+    assertFalse(swap.get("taxable").asBoolean());
+    assertEquals(2026, swap.get("year").asInt());
+    assertEquals(1, swap.get("count").asInt());
+    // the stablecoins cost what they were worth: sold for it, nothing
+    same("0", operation(taxes, "STABLE_TO_EUR").get("net"));
+    assertTrue(taxes.get("cryptoRule").get("agenzia").get("cryptoToEmt").asBoolean());
+
+    // only to euro: the stablecoins keep the BTC's cost and the gain comes when they become euro (same total here)
+    JsonNode set = put(auth, "/api/taxes/crypto-rule", "{\"cryptoToEmt\":false,\"cryptoToOtherStable\":false}", 200);
+    assertTrue(set.get("set").asBoolean());
+    assertTrue(set.get("differsOnEmt").asBoolean());
+    taxes = get(auth, "/api/taxes");
+    assertFalse(operation(taxes, "CRYPTO_TO_OTHER_STABLE").get("taxable").asBoolean());
+    assertFalse(operation(taxes, "CRYPTO_TO_EMT").get("taxable").asBoolean());
+    same("100", operation(taxes, "STABLE_TO_EUR").get("net"));
+    same("200", taxes.get("liabilities").get(0).get("net"));
+    // the 0.005 BTC left: worth 250, cost 200
+    same("50", taxes.get("latent").get("cryptoGain"));
+
+    put(auth, "/api/taxes/crypto-rule", "{\"cryptoToEmt\":false}", 400);
+    put(auth, "/api/taxes/crypto-rule", "{}", 400);
+  }
 }

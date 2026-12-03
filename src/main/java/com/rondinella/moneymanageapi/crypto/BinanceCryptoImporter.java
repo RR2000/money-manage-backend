@@ -135,6 +135,7 @@ public class BinanceCryptoImporter implements CryptoImporter {
     m.setSource(SOURCE);
     m.setKind(kind);
     m.setDay(l.time().toLocalDate());
+    m.setTradedAt(l.time());
     m.setAsset(l.coin());
     m.setUnits(units);
     m.setFee(BigDecimal.ZERO);
@@ -157,7 +158,10 @@ public class BinanceCryptoImporter implements CryptoImporter {
       BigDecimal euro = trade.stream().filter(m -> m.getKind() == euroSide && EURO.equals(m.getAsset()))
           .map(CryptoMovement::getUnits).reduce(BigDecimal.ZERO, BigDecimal::add);
       List<CryptoMovement> legs = trade.stream().filter(m -> m.getKind() == other && !EURO.equals(m.getAsset())).toList();
-      if (euro.signum() == 0 || legs.isEmpty() || legs.stream().map(CryptoMovement::getAsset).distinct().count() != 1) {
+      // the euro is the whole of its side (with a coin beside it, the euro is only part of what the legs are worth)
+      boolean onlyEuro = trade.stream().noneMatch(m -> m.getKind() == euroSide && !EURO.equals(m.getAsset()));
+      if (euro.signum() == 0 || !onlyEuro || legs.isEmpty()
+          || legs.stream().map(CryptoMovement::getAsset).distinct().count() != 1) {
         continue;
       }
       BigDecimal units = legs.stream().map(CryptoMovement::getUnits).reduce(BigDecimal.ZERO, BigDecimal::add);

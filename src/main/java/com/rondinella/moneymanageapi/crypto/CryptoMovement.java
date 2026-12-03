@@ -54,5 +54,7 @@ public class CryptoMovement {
   /** SELL only: when the lot was bought and what it cost */
   LocalDate purchaseDay;
   BigDecimal purchaseValue;
+  /** the time of the trade when the file has it (Binance): the legs of one trade share it; null: only the day */
+  java.time.LocalDateTime tradedAt;
   String key;
 }
