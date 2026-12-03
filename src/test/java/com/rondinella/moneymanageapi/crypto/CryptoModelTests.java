@@ -95,4 +95,13 @@ public class CryptoModelTests {
     assertEquals(2, days.size());
     assertEquals(0, new BigDecimal("0.9190").compareTo(days.get(LocalDate.of(2025, 12, 2))), "the last price of the day");
   }
+
+  @Test
+  void aBusyPriceSourceIsWaitedFor() {
+    assertEquals(30, CryptoPrices.retryAfter("30"));
+    // missing, an HTTP date or nonsense: a minute
+    assertEquals(60, CryptoPrices.retryAfter(null));
+    assertEquals(60, CryptoPrices.retryAfter("Wed, 03 Dec 2026 01:00:00 GMT"));
+    assertEquals(60, CryptoPrices.retryAfter("0"));
+  }
 }

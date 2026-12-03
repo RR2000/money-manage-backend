@@ -53,11 +53,17 @@ public class CryptoPrices {
       Map.entry("CAKE", "pancakeswap-token"));
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
+  /** between two assets */
+  static final long PAUSE_MS = 8000;
+  /** calls of one asset while the source answers 429 */
+  static final int TRIES = 3;
+  static final long MAX_WAIT_S = 120;
 
   private final JdbcTemplate jdbc;
   private final String url;
   private final boolean enabled;
   private final HttpClient http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(10)).build();
+  private final java.util.concurrent.atomic.AtomicBoolean running = new java.util.concurrent.atomic.AtomicBoolean();
 
   public CryptoPrices(JdbcTemplate jdbc, @Value("${app.crypto.prices.url:" + DEFAULT_URL + "}") String url,
                       @Value("${app.crypto.prices.enabled:true}") boolean enabled) {
@@ -79,6 +85,21 @@ public class CryptoPrices {
           + "WHERE crypto_asset.source_id IS NULL AND EXCLUDED.source_id IS NOT NULL", symbol, IDS.get(symbol));
     }
     return changed;
+  }
+
+  /** an asset priced by this id of the price source (a token found by its contract); how many changed */
+  public int register(String symbol, String id) {
+    String s = symbol.toUpperCase(Locale.ROOT);
+    return jdbc.update("INSERT INTO public.crypto_asset (symbol, source_id) VALUES (?, ?) ON CONFLICT (symbol) "
+        + "DO UPDATE SET source_id = EXCLUDED.source_id "
+        + "WHERE crypto_asset.source_id IS NULL AND EXCLUDED.source_id IS NOT NULL", s, id);
+  }
+
+  /** the last stored price of an asset on or before {@code day}; null: none */
+  public BigDecimal lastPrice(String symbol, LocalDate day) {
+    List<BigDecimal> rows = jdbc.query("SELECT eur FROM public.crypto_price WHERE symbol = ? AND day <= ? ORDER BY day DESC LIMIT 1",
+        (rs, i) -> rs.getBigDecimal(1), symbol, Date.valueOf(day));
+    return rows.isEmpty() ? null : rows.getFirst();
   }
 
   /** the stored prices of these assets, by day */
@@ -107,19 +128,26 @@ public class CryptoPrices {
 
   @Scheduled(cron = "${app.crypto.prices.cron:0 50 5 * * *}", zone = "Europe/Rome")
   public void daily() {
-    if (enabled) {
-      refreshAll();
+    if (enabled && running.compareAndSet(false, true)) {
+      try {
+        refreshAll();
+      } finally {
+        running.set(false);
+      }
     }
   }
 
   /** after an import: the prices of the new assets now, in the background (only where prices are read at all) */
   public void refreshInBackground() {
-    if (enabled) {
+    // one run at a time: two runs together would double the calls the free source counts
+    if (enabled && running.compareAndSet(false, true)) {
       Thread.ofVirtual().name("crypto-prices").start(() -> {
         try {
           refreshAll();
         } catch (RuntimeException e) {
           log.warn("Crypto prices: {}", e.getClass().getSimpleName());
+        } finally {
+          running.set(false);
         }
       });
     }
@@ -133,9 +161,19 @@ public class CryptoPrices {
     for (String[] a : assets) {
       String error = null;
       try {
-        HttpResponse<String> r = http.send(HttpRequest.newBuilder(URI.create(url + "/coins/" + a[1]
-                + "/market_chart?vs_currency=eur&days=365&interval=daily")).timeout(Duration.ofSeconds(30))
-            .header("Accept", "application/json").GET().build(), HttpResponse.BodyHandlers.ofString());
+        HttpResponse<String> r = null;
+        for (int i = 0; i < TRIES; i++) {
+          r = http.send(HttpRequest.newBuilder(URI.create(url + "/coins/" + a[1]
+                  + "/market_chart?vs_currency=eur&days=365&interval=daily")).timeout(Duration.ofSeconds(30))
+              .header("Accept", "application/json").GET().build(), HttpResponse.BodyHandlers.ofString());
+          if (r.statusCode() != 429 || i == TRIES - 1) {
+            break;
+          }
+          // busy (the free plan counts the calls of a minute): wait what it asks, else a minute, then again
+          long waitS = Math.min(MAX_WAIT_S, retryAfter(r.headers().firstValue("Retry-After").orElse(null)));
+          log.info("Crypto prices of {}: HTTP 429, again in {} s", a[0], waitS);
+          Thread.sleep(waitS * 1000);
+        }
         if (r.statusCode() != 200) {
           error = "HTTP_" + r.statusCode();
         } else {
@@ -144,8 +182,8 @@ public class CryptoPrices {
               + "ON CONFLICT (symbol, day) DO UPDATE SET eur = EXCLUDED.eur", a[0], Date.valueOf(day), eur));
           stored += days.size();
         }
-        // the free source allows a few calls a minute
-        Thread.sleep(2500);
+        // the free source allows a few calls a minute (2.5 s apart it answered 429 after 6 assets, 03/12)
+        Thread.sleep(PAUSE_MS);
       } catch (IOException e) {
         error = "UNREACHABLE";
       } catch (InterruptedException e) {
@@ -161,6 +199,21 @@ public class CryptoPrices {
       }
     }
     return stored;
+  }
+
+  /** seconds from a Retry-After header (a number of seconds); a minute when it is missing or not a number */
+  static long retryAfter(String header) {
+    if (header != null) {
+      try {
+        long s = Long.parseLong(header.trim());
+        if (s > 0) {
+          return s;
+        }
+      } catch (NumberFormatException e) {
+        // an HTTP date: wait the default
+      }
+    }
+    return 60;
   }
 
   /** {"prices": [[ms, eur], ...]}: the last price of each day (UTC) */
