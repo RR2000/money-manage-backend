@@ -37,4 +37,10 @@ public class CryptoWalletTransfer {
   String counterparty;
   /** the gas the wallet paid for the transaction, on one row of the hash only */
   BigInteger feeWei;
+  /**
+   * the raw balance of the wallet in this asset at the end of the block, read from the chain; set only for the assets
+   * whose transfers do not add up to the balance (reflection, fee-on-transfer, rebasing tokens): their units follow
+   * these balances, not the transfers
+   */
+  BigInteger balanceAfter;
 }

@@ -294,7 +294,7 @@ public final class CryptoFiscal {
         continue;
       }
       int order = transfers.containsKey(m) ? 3 : CryptoPortfolio.in(m.getKind()) ? 0 : 2;
-      out.add(new Step(m.getDay(), order, null, List.of(m)));
+      out.add(new Step(CryptoPortfolio.effectiveDay(m, transfers), order, null, List.of(m)));
     }
     trades.values().forEach(rows -> out.add(new Step(rows.get(0).getDay(), 1, rows.get(0).getTradedAt(), rows)));
     out.sort(Comparator.comparing(Step::day).thenComparing(Step::order)

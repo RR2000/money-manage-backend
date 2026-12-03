@@ -157,10 +157,12 @@ class WalletHistoryTests {
     assertEquals(CryptoMovement.Kind.DEPOSIT, m.get(0).getKind());
     assertEquals(CryptoMovement.Kind.FEE, m.get(1).getKind());
     assertEquals(0, new BigDecimal("0.000105").compareTo(m.get(1).getUnits()));
-    assertEquals(CryptoMovement.Kind.WITHDRAWAL, m.get(2).getKind());
+    // BNB given and GOOD received in one transaction: a swap, SELL and BUY at the time of the block
+    assertEquals(CryptoMovement.Kind.SELL, m.get(2).getKind());
     assertEquals("BNB", m.get(2).getAsset());
     assertEquals(0, BigDecimal.ONE.compareTo(m.get(2).getUnits()));
-    assertEquals(CryptoMovement.Kind.DEPOSIT, m.get(3).getKind());
+    assertEquals(m.get(2).getTradedAt(), m.get(3).getTradedAt());
+    assertEquals(CryptoMovement.Kind.BUY, m.get(3).getKind());
     assertEquals("GOOD", m.get(3).getAsset());
     assertEquals(0, new BigDecimal("2.5").compareTo(m.get(3).getUnits()));
     assertEquals("BSC main", m.get(3).getSource());
@@ -218,6 +220,98 @@ class WalletHistoryTests {
     assertTrue(c.check(GOOD).complete());
     assertThrows(IllegalArgumentException.class, () -> c.check("https://evil.example"));
     assertTrue(JSON != null);
+  }
+
+  @Test
+  void quantitiesAreHexWith0xAndDecimalWithout() {
+    assertEquals(BigInteger.valueOf(21000), BscIndexer.parseHexOrNull("0x5208"));
+    // NodeReal's gasUsed and gasPrice: decimal (read as hex they made 818 BNB of gas out of 2)
+    assertEquals(BigInteger.valueOf(21000), BscIndexer.parseHexOrNull("21000"));
+    assertEquals(new BigInteger("5000000000"), BscIndexer.parseHexOrNull("5000000000"));
+    assertNull(BscIndexer.parseHexOrNull("12ab"));
+    assertEquals(BigInteger.ZERO, BscIndexer.parseHexOrNull("0x"));
+  }
+
+  @Test
+  void spamIsDecidedPerTokenAndEveryOtherTokenIsInTheHistory() {
+    CryptoWalletToken meme = token(GOOD, "MEME", CryptoWalletToken.Verdict.UNPRICED);
+    assertTrue(meme.inHistory(), "dead or illiquid today: still in the history");
+    assertFalse(meme.counted(), "but not in today's total");
+    assertFalse(token(AIRDROP, "X", CryptoWalletToken.Verdict.SPAM).inHistory());
+    CryptoWalletToken hidden = token(GOOD, "MEME", CryptoWalletToken.Verdict.VALUED);
+    hidden.setChoice(CryptoWalletToken.Choice.HIDDEN);
+    assertFalse(hidden.inHistory());
+  }
+
+  @Test
+  void aPastDayIsPricedByTheMarketThenTheOwnSwapForThirtyDaysThenZeroNeverByALaterDay() {
+    LocalDate d1 = LocalDate.of(2021, 5, 10);
+    LocalDate today = LocalDate.of(2026, 12, 3);
+    java.util.TreeMap<LocalDate, BigDecimal> implied = new java.util.TreeMap<>(Map.of(d1, new BigDecimal("0.002")));
+    java.util.NavigableMap<LocalDate, BigDecimal> s = WalletPrices.series(null, implied, today, false);
+    CryptoPortfolio.Pricer p = new CryptoPortfolio.Pricer(List.of(), Map.of("MEME", s));
+    assertEquals(0, BigDecimal.ZERO.compareTo(p.on("MEME", d1.minusDays(1))), "before the first price: 0, not a later price");
+    assertEquals(0, new BigDecimal("0.002").compareTo(p.on("MEME", d1.plusDays(30))));
+    assertEquals(0, BigDecimal.ZERO.compareTo(p.on("MEME", d1.plusDays(31))), "the swap's price stands 30 days");
+    assertEquals(0, BigDecimal.ZERO.compareTo(p.on("MEME", today)), "not counted today: 0 today");
+
+    // a market from 2025 only (CoinGecko's year): before it, the own swaps, and today the market if counted
+    java.util.TreeMap<LocalDate, BigDecimal> market = new java.util.TreeMap<>(Map.of(LocalDate.of(2025, 12, 4),
+        new BigDecimal("0.000000002"), today, new BigDecimal("0.0000000021")));
+    java.util.NavigableMap<LocalDate, BigDecimal> k = WalletPrices.series(market, implied, today, true);
+    CryptoPortfolio.Pricer q = new CryptoPortfolio.Pricer(List.of(), Map.of("KABOSU", k));
+    assertEquals(0, BigDecimal.ZERO.compareTo(q.on("KABOSU", LocalDate.of(2024, 1, 1))));
+    assertEquals(0, new BigDecimal("0.0000000021").compareTo(q.on("KABOSU", today)));
+    // the market too far from the own swaps on the same days is another coin: not used
+    java.util.TreeMap<LocalDate, BigDecimal> other = new java.util.TreeMap<>(Map.of(d1, new BigDecimal("5")));
+    assertFalse(WalletPrices.trusted(other, implied));
+    assertEquals(0, new BigDecimal("0.002").compareTo(WalletPrices.series(other, implied, today, true).get(d1)));
+    // BTCB is BTC
+    java.util.TreeMap<LocalDate, BigDecimal> btc = new java.util.TreeMap<>(Map.of(d1, new BigDecimal("40000")));
+    assertEquals(btc, WalletPrices.market("BTCB", Map.of("BTC", btc)));
+  }
+
+  @Test
+  void theOwnSwapsGiveThePriceOfATokenWithoutAMarket() {
+    Map<String, List<WalletPrices.Leg>> legs = Map.of(
+        "a", List.of(new WalletPrices.Leg("BNB", new BigDecimal("2"), false), new WalletPrices.Leg("MEME", new BigDecimal("1000"), true)),
+        // two tokens in one transaction: no price from it
+        "b", List.of(new WalletPrices.Leg("BNB", BigDecimal.ONE, false), new WalletPrices.Leg("MEME", BigDecimal.TEN, true),
+            new WalletPrices.Leg("X", BigDecimal.ONE, true)));
+    LocalDate d = LocalDate.of(2021, 5, 10);
+    Map<String, java.util.NavigableMap<LocalDate, BigDecimal>> stored = Map.of("BNB",
+        new java.util.TreeMap<>(Map.of(d, new BigDecimal("500"))));
+    Map<String, java.util.NavigableMap<LocalDate, BigDecimal>> p = WalletPrices.implied(legs, Map.of("a", d, "b", d),
+        List.of("BNB"), stored);
+    // 2 BNB x 500 / 1000 units
+    assertEquals(0, BigDecimal.ONE.compareTo(p.get("MEME").get(d)));
+    assertEquals(1, p.size());
+  }
+
+  @Test
+  void aTokenWhoseTransfersDoNotAddUpFollowsItsBalanceOnTheChain() {
+    // a reflection token: bought 1000, the balance grew to 1100 by itself, sold 1050
+    CryptoWalletTransfer buy = t(HASH1, GOOD, CryptoWalletTransfer.IN, 1000, null, Instant.parse("2021-05-10T10:00:00Z"));
+    buy.setBlock(10L);
+    CryptoWalletTransfer sell = t(HASH2, GOOD, CryptoWalletTransfer.OUT, 1050, null, Instant.parse("2021-05-20T10:00:00Z"));
+    sell.setBlock(20L);
+    assertEquals(BigInteger.valueOf(-50), WalletHistory.sum(List.of(buy, sell), GOOD));
+    assertFalse(TokenRules.reconciles(BigInteger.valueOf(-50), BigInteger.valueOf(50), List.of(buy, sell), false));
+    assertTrue(TokenRules.reconciles(BigInteger.valueOf(50), BigInteger.valueOf(50), List.of(buy, sell), false));
+    // BNB: the gas of a transaction not given is a little dust
+    assertTrue(TokenRules.reconciles(new BigInteger("1000000000000000"), BigInteger.ZERO, List.of(), true));
+    // rebuilt: the balances after each block
+    buy.setBalanceAfter(BigInteger.valueOf(1000));
+    sell.setBalanceAfter(BigInteger.valueOf(50));
+    CryptoWallet w = new CryptoWallet();
+    w.setId(1L);
+    w.setChain("BSC");
+    w.setLabel("main");
+    CryptoWalletToken good = token(GOOD, "GOOD", CryptoWalletToken.Verdict.UNPRICED);
+    good.setDecimals(0);
+    List<CryptoMovement> m = WalletHistory.movements(w, List.of(buy, sell), null, Map.of(GOOD, good), Map.of(GOOD, "GOOD"));
+    assertEquals(List.of("DEPOSIT 1000", "WITHDRAWAL 950"),
+        m.stream().map(x -> x.getKind() + " " + x.getUnits().stripTrailingZeros().toPlainString()).toList());
   }
 
   private static CryptoWalletToken token(String contract, String symbol, CryptoWalletToken.Verdict verdict) {

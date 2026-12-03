@@ -78,7 +78,18 @@ public class CryptoWalletToken {
     return id.contract;
   }
 
-  /** in the user's holdings and totals */
+  /**
+   * in the history (every day it was held, at the price of that day): every token but spam, whatever its market is
+   * today; spam is decided once per token and never counts
+   */
+  public boolean inHistory() {
+    if (choice != null) {
+      return choice == Choice.WHITELIST;
+    }
+    return verdict != Verdict.SPAM;
+  }
+
+  /** in today's holdings and totals: valued today, or whitelisted */
   public boolean counted() {
     if (choice != null) {
       return choice == Choice.WHITELIST;

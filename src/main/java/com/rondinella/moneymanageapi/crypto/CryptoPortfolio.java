@@ -159,6 +159,118 @@ public final class CryptoPortfolio {
   }
 
   /**
+   * one account (source) up to a day: what came in from outside (euro deposits, crypto deposits that are no transfer
+   * from another of the user's accounts, purchases paid from outside such as Revolut's) and went out to outside (euro
+   * withdrawals, crypto withdrawals to no account of the user, sales paid out such as Revolut's), in euro of their day;
+   * what moved between the user's accounts (in at the cost it carries, out at its value of the day); value and cost
+   * held, realised gain (sales and swaps; fees are a loss), income
+   */
+  public record Account(String source, BigDecimal inOutside, BigDecimal outOutside, BigDecimal inFromOwn,
+                        BigDecimal outToOwn, BigDecimal value, BigDecimal cost, BigDecimal unrealised,
+                        BigDecimal realised, BigDecimal income) {
+  }
+
+  /** every account up to {@code day} and, last, all of them together (source "ALL": the moves between them cancel) */
+  public static List<Account> accounts(List<CryptoMovement> movements, Map<String, NavigableMap<LocalDate, BigDecimal>> prices,
+                                       LocalDate day) {
+    Pricer pricer = new Pricer(movements, prices);
+    Map<CryptoMovement, CryptoMovement> transfers = transfers(movements);
+    java.util.Set<CryptoMovement> withdrawalsMatched = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+    withdrawalsMatched.addAll(transfers.values());
+    Map<CryptoMovement, BigDecimal> withdrawnCost = new java.util.IdentityHashMap<>();
+    Map<String, BigDecimal[]> acc = new TreeMap<>();
+    Map<String, BigDecimal> units = new TreeMap<>();
+    Map<String, BigDecimal> cost = new TreeMap<>();
+    for (CryptoMovement m : sorted(movements, transfers)) {
+      if (m.getDay().isAfter(day)) {
+        break;
+      }
+      BigDecimal[] a = acc.computeIfAbsent(m.getSource(), k -> zeros(6));
+      String k = m.getSource() + "|" + m.getAsset();
+      BigDecimal u = units.getOrDefault(k, BigDecimal.ZERO);
+      BigDecimal c = cost.getOrDefault(k, BigDecimal.ZERO);
+      CryptoMovement.Kind kind = m.getKind();
+      boolean euro = EURO.equals(m.getAsset());
+      if (in(kind)) {
+        BigDecimal value = pricer.value(m);
+        CryptoMovement from = transfers.get(m);
+        if (from != null && withdrawnCost.containsKey(from)) {
+          value = withdrawnCost.get(from);
+          a[2] = a[2].add(value);
+        } else if (kind == CryptoMovement.Kind.DEPOSIT || (kind == CryptoMovement.Kind.BUY && m.getTradedAt() == null && !euro)) {
+          a[0] = a[0].add(value);
+        }
+        if (reward(kind)) {
+          a[5] = a[5].add(value);
+        }
+        units.put(k, u.add(m.getUnits()));
+        cost.put(k, c.add(value).add(nz(m.getFee())));
+        continue;
+      }
+      BigDecimal share = u.signum() <= 0 ? BigDecimal.ONE : m.getUnits().divide(u, 12, RoundingMode.HALF_UP).min(BigDecimal.ONE);
+      BigDecimal out = kind == CryptoMovement.Kind.SELL && m.getPurchaseValue() != null ? m.getPurchaseValue() : c.multiply(share);
+      units.put(k, u.subtract(m.getUnits()));
+      cost.put(k, c.subtract(out).max(BigDecimal.ZERO));
+      if (kind == CryptoMovement.Kind.SELL) {
+        a[4] = a[4].add(pricer.value(m)).subtract(out);
+        if (m.getTradedAt() == null && !euro) {
+          a[1] = a[1].add(pricer.value(m));
+        }
+      } else if (kind == CryptoMovement.Kind.FEE) {
+        a[4] = a[4].subtract(out);
+      } else {
+        withdrawnCost.put(m, out);
+        if (withdrawalsMatched.contains(m)) {
+          a[3] = a[3].add(pricer.value(m));
+        } else {
+          a[1] = a[1].add(pricer.value(m));
+        }
+      }
+    }
+    Map<String, BigDecimal[]> held = new TreeMap<>();
+    units.forEach((k, u) -> {
+      String[] parts = k.split("\\|", 2);
+      BigDecimal[] h = held.computeIfAbsent(parts[0], x -> zeros(2));
+      if (u.abs().compareTo(DUST) >= 0) {
+        BigDecimal p = pricer.on(parts[1], day);
+        h[0] = h[0].add(p == null ? BigDecimal.ZERO : u.multiply(p));
+        h[1] = h[1].add(cost.get(k));
+      }
+    });
+    List<Account> out = new ArrayList<>();
+    BigDecimal[] all = zeros(8);
+    for (Map.Entry<String, BigDecimal[]> e : acc.entrySet()) {
+      BigDecimal[] a = e.getValue();
+      BigDecimal[] h = held.getOrDefault(e.getKey(), zeros(2));
+      out.add(account(e.getKey(), a, h));
+      for (int i = 0; i < 6; i++) {
+        all[i] = all[i].add(a[i]);
+      }
+      all[6] = all[6].add(h[0]);
+      all[7] = all[7].add(h[1]);
+    }
+    // together: the moves between the accounts are neither in nor out
+    out.add(account("ALL", new BigDecimal[] {all[0], all[1], BigDecimal.ZERO, BigDecimal.ZERO, all[4], all[5]},
+        new BigDecimal[] {all[6], all[7]}));
+    return out;
+  }
+
+  private static Account account(String source, BigDecimal[] a, BigDecimal[] h) {
+    return new Account(source, s2(a[0]), s2(a[1]), s2(a[2]), s2(a[3]), s2(h[0]), s2(h[1]), s2(h[0].subtract(h[1])),
+        s2(a[4]), s2(a[5]));
+  }
+
+  private static BigDecimal[] zeros(int n) {
+    BigDecimal[] z = new BigDecimal[n];
+    java.util.Arrays.fill(z, BigDecimal.ZERO);
+    return z;
+  }
+
+  private static BigDecimal s2(BigDecimal v) {
+    return v.setScale(2, RoundingMode.HALF_UP);
+  }
+
+  /**
    * The transfers between the user's own accounts: each deposit with the withdrawal it comes from (same asset, another
    * source, the same day or a few days before, about the same units), each withdrawal used once.
    */
@@ -167,20 +279,63 @@ public final class CryptoPortfolio {
     List<CryptoMovement> withdrawals = new ArrayList<>(movements.stream()
         .filter(m -> m.getKind() == CryptoMovement.Kind.WITHDRAWAL).sorted(Comparator.comparing(CryptoMovement::getDay))
         .toList());
-    movements.stream().filter(m -> m.getKind() == CryptoMovement.Kind.DEPOSIT)
-        .sorted(Comparator.comparing(CryptoMovement::getDay)).forEach(d -> {
-          for (CryptoMovement w : withdrawals) {
-            long days = ChronoUnit.DAYS.between(w.getDay(), d.getDay());
-            if (w.getAsset().equals(d.getAsset()) && !w.getSource().equals(d.getSource()) && days >= 0
-                && days <= TRANSFER_DAYS
-                && w.getUnits().subtract(d.getUnits()).abs().compareTo(w.getUnits().multiply(TRANSFER_SHARE)) <= 0) {
-              out.put(d, w);
-              withdrawals.remove(w);
-              return;
-            }
-          }
-        });
+    List<CryptoMovement> deposits = new ArrayList<>(movements.stream()
+        .filter(m -> m.getKind() == CryptoMovement.Kind.DEPOSIT).sorted(Comparator.comparing(CryptoMovement::getDay))
+        .toList());
+    // 1. the same chain transaction (between the user's wallets)
+    for (CryptoMovement d : new ArrayList<>(deposits)) {
+      if (d.getChainTx() == null) {
+        continue;
+      }
+      for (CryptoMovement w : withdrawals) {
+        if (d.getChainTx().equals(w.getChainTx()) && w.getAsset().equals(d.getAsset())
+            && !w.getSource().equals(d.getSource())) {
+          out.put(d, w);
+          withdrawals.remove(w);
+          deposits.remove(d);
+          break;
+        }
+      }
+    }
+    // 2. the same units on the same day (a day apart either way: the dates of an exchange and of the chain are taken
+    //    in different time zones); 3. about the same units within TRANSFER_DAYS: the closest units first, not the first
+    //    one that fits
+    match(deposits, withdrawals, out, 1, EXACT_SHARE);
+    match(deposits, withdrawals, out, TRANSFER_DAYS, TRANSFER_SHARE);
     return out;
+  }
+
+  /** units this close are the same transfer */
+  static final BigDecimal EXACT_SHARE = new BigDecimal("0.0005");
+
+  private static void match(List<CryptoMovement> deposits, List<CryptoMovement> withdrawals,
+                            Map<CryptoMovement, CryptoMovement> out, int maxDays, BigDecimal share) {
+    for (CryptoMovement d : new ArrayList<>(deposits)) {
+      CryptoMovement best = null;
+      BigDecimal bestDiff = null;
+      for (CryptoMovement w : withdrawals) {
+        long days = ChronoUnit.DAYS.between(w.getDay(), d.getDay());
+        if (!w.getAsset().equals(d.getAsset()) || w.getSource().equals(d.getSource()) || days < -1 || days > maxDays) {
+          continue;
+        }
+        BigDecimal diff = w.getUnits().subtract(d.getUnits()).abs();
+        if (diff.compareTo(w.getUnits().multiply(share)) <= 0 && (bestDiff == null || diff.compareTo(bestDiff) < 0)) {
+          best = w;
+          bestDiff = diff;
+        }
+      }
+      if (best != null) {
+        out.put(d, best);
+        withdrawals.remove(best);
+        deposits.remove(d);
+      }
+    }
+  }
+
+  /** the day a movement counts: a transfer's deposit never before its withdrawal */
+  static LocalDate effectiveDay(CryptoMovement m, Map<CryptoMovement, CryptoMovement> transfers) {
+    CryptoMovement from = transfers.get(m);
+    return from != null && from.getDay().isAfter(m.getDay()) ? from.getDay() : m.getDay();
   }
 
   /** the holdings of {@code day}, by source and asset, the ones with units only; largest value first */
@@ -243,7 +398,7 @@ public final class CryptoPortfolio {
   private static List<CryptoMovement> sorted(List<CryptoMovement> movements, Map<CryptoMovement, CryptoMovement> transfers) {
     List<CryptoMovement> list = new ArrayList<>(movements);
     // on the same day what comes in before what goes out; the deposit of a transfer after its withdrawal
-    list.sort(Comparator.comparing(CryptoMovement::getDay)
+    list.sort(Comparator.comparing((CryptoMovement m) -> effectiveDay(m, transfers))
         .thenComparing(m -> transfers.containsKey(m) ? 2 : in(m.getKind()) ? 0 : 1));
     return list;
   }

@@ -20,9 +20,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class CryptoWalletsController {
 
   private final CryptoWallets wallets;
+  private final Crypto crypto;
 
-  public CryptoWalletsController(CryptoWallets wallets) {
+  public CryptoWalletsController(CryptoWallets wallets, Crypto crypto) {
     this.wallets = wallets;
+    this.crypto = crypto;
   }
 
   @GetMapping
@@ -44,6 +46,12 @@ public class CryptoWalletsController {
   @PostMapping("/refresh")
   public CryptoWallets.Wallets refresh() {
     return wallets.refreshNow();
+  }
+
+  /** what the user made on each token of the wallets, winners first, and the money in and out of the wallets */
+  @GetMapping("/performance")
+  public TokenPerformance.Result performance() {
+    return crypto.walletPerformance(CryptoWallets.today());
   }
 
   /** the history of every wallet read now, in the background */

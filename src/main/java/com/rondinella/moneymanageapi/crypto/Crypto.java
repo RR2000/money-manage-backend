@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -38,7 +39,7 @@ public class Crypto {
 
   public record Overview(String currency, LocalDate today, CryptoPortfolio.Totals totals,
                          List<CryptoPortfolio.Holding> holdings, List<Point> history, List<String> sources,
-                         CryptoPrices.Status prices) {
+                         CryptoPrices.Status prices, List<CryptoPortfolio.Account> accounts) {
   }
 
   /** what a file has: rows by kind, how many are there already and how many are new; the span of the new ones */
@@ -77,9 +78,41 @@ public class Crypto {
   @Transactional(readOnly = true)
   public Snapshot snapshot() {
     List<CryptoMovement> all = new ArrayList<>(movements.findAll());
+    Set<String> exchangeAssets = all.stream().map(CryptoMovement::getAsset).collect(Collectors.toSet());
     all.addAll(wallets.movements(all));
     Set<String> assets = all.stream().map(CryptoMovement::getAsset).collect(Collectors.toSet());
-    return new Snapshot(all, prices.prices(assets));
+    // the aliases of the wallet tokens (BTCB as BTC, WBNB as BNB) and the quotes of the own swaps
+    assets.addAll(WalletPrices.ALIASES.values());
+    assets.addAll(List.of("BUSD", "USDT", "USDC"));
+    Map<String, NavigableMap<LocalDate, BigDecimal>> stored = new HashMap<>(prices.prices(assets));
+    // the wallet tokens no exchange holds: a price for every past day, never from a later day
+    stored.putAll(wallets.prices(stored, exchangeAssets, LocalDate.now(java.time.ZoneId.of("Europe/Rome"))));
+    // the swaps in the wallets realise their gain at the prices of their day
+    WalletPrices.valueSwaps(all, new CryptoPortfolio.Pricer(all, stored), BscBalances.CHAIN + " ");
+    return new Snapshot(all, stored);
+  }
+
+  /**
+   * what each token of the wallets made ({@link TokenPerformance}), the realised gain taken from the portfolio walk where
+   * it has the token: units that came into a wallet without a swap (from an exchange, another wallet) carry their cost
+   */
+  @Transactional(readOnly = true)
+  public TokenPerformance.Result walletPerformance(LocalDate today) {
+    TokenPerformance.Result r = wallets.performance(today);
+    Snapshot s = snapshot();
+    Map<String, BigDecimal> byAsset = new HashMap<>();
+    for (CryptoPortfolio.Sale sale : CryptoPortfolio.sales(s.movements(), s.prices(), today)) {
+      if (sale.source().startsWith(BscBalances.CHAIN + " ")) {
+        byAsset.merge(sale.asset(), sale.gain(), BigDecimal::add);
+      }
+    }
+    Map<String, BigDecimal> byContract = new HashMap<>();
+    wallets.assetNames().forEach((contract, asset) -> {
+      if (byAsset.containsKey(asset)) {
+        byContract.put(contract, byAsset.get(asset));
+      }
+    });
+    return TokenPerformance.withWalkedGains(r, byContract);
   }
 
   @Transactional(readOnly = true)
@@ -96,7 +129,8 @@ public class Crypto {
     }
     List<String> sources = s.movements().stream().map(CryptoMovement::getSource).distinct().sorted().toList();
     return new Overview("EUR", today, CryptoPortfolio.totals(s.movements(), s.prices(), holdings, today), holdings, history, sources,
-        prices.status());
+        prices.status(),
+        CryptoPortfolio.accounts(s.movements(), s.prices(), today));
   }
 
   /** the file of {@code source} merged in: a dry run (the default) only counts; otherwise the new rows are added */
