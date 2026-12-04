@@ -12,6 +12,7 @@ import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -172,5 +173,20 @@ public class BscBalancesTests {
     token.setSymbol("CAKE");
     assertEquals(CryptoAddress.Kind.TOKEN, CryptoAddresses.kind(token, null, null));
     assertEquals(CryptoAddress.Kind.CONTRACT, CryptoAddresses.kind(new CryptoAddress(), null, null));
+  }
+
+  @Test
+  void aRouterOnlyPassesASwapOnAndHoldsNoPosition() {
+    CryptoAddress router = new CryptoAddress();
+    router.setContract(true);
+    router.setKind(CryptoAddress.Kind.ROUTER);
+    assertFalse(CryptoAddresses.holdsMoney(router));
+    CryptoAddress staking = new CryptoAddress();
+    staking.setContract(true);
+    staking.setKind(CryptoAddress.Kind.CONTRACT);
+    assertTrue(CryptoAddresses.holdsMoney(staking));
+    CryptoAddress wallet = new CryptoAddress();
+    wallet.setKind(CryptoAddress.Kind.WALLET);
+    assertFalse(CryptoAddresses.holdsMoney(wallet));
   }
 }

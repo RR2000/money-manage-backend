@@ -69,16 +69,24 @@ public class CryptoAddresses {
   public record Check(int asked, int checked, int contracts, int failed, int left) {
   }
 
-  /** the addresses known to be contracts */
+  /** the addresses known to be contracts where money can stay (see {@link #holdsMoney}) */
   @Transactional(readOnly = true)
   public Set<String> contracts() {
     Set<String> out = new HashSet<>();
     addresses.findAll().forEach(a -> {
-      if (a.isContract()) {
+      if (holdsMoney(a)) {
         out.add(a.getAddress());
       }
     });
     return out;
+  }
+
+  /**
+   * Whether money sent to an address can stay there as a position: a contract, but not a swap router, which only
+   * passes a swap on (a swap whose other leg is a token the wallets do not track is a buy or a sale, not a position).
+   */
+  static boolean holdsMoney(CryptoAddress a) {
+    return a.isContract() && a.getKind() != CryptoAddress.Kind.ROUTER;
   }
 
   /** one address, looked up now when not known yet (or {@code refresh}) */
