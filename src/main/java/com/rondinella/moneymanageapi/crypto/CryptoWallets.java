@@ -262,12 +262,8 @@ public class CryptoWallets {
 
   /** the contracts the wallets put money into (DeFi positions, see {@link DefiPositions}) */
   Set<String> positions(List<CryptoWalletTransfer> rows) {
-    Set<String> contracts = new java.util.HashSet<>();
-    addresses.findAll().forEach(a -> {
-      if (a.isContract()) {
-        contracts.add(a.getAddress());
-      }
-    });
+    // a swap router is not one: it only passes a swap on
+    Set<String> contracts = CryptoAddresses.holdingMoney(addresses.findAll());
     if (contracts.isEmpty()) {
       return Set.of();
     }

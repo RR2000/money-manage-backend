@@ -72,8 +72,13 @@ public class CryptoAddresses {
   /** the addresses known to be contracts where money can stay (see {@link #holdsMoney}) */
   @Transactional(readOnly = true)
   public Set<String> contracts() {
+    return holdingMoney(addresses.findAll());
+  }
+
+  /** the addresses among these where money can stay (see {@link #holdsMoney}) */
+  static Set<String> holdingMoney(Iterable<CryptoAddress> all) {
     Set<String> out = new HashSet<>();
-    addresses.findAll().forEach(a -> {
+    all.forEach(a -> {
       if (holdsMoney(a)) {
         out.add(a.getAddress());
       }
