@@ -142,6 +142,22 @@ public class CryptoModelTests {
     }
     assertTrue(nonZero > 1000, "most days hold something: " + nonZero);
     assertTrue(CryptoPortfolio.transfers(rows).size() > 50, "the transfers are paired");
+
+    // as the net worth asks: the month ends and today, then 30 days ago (a day before the last: the walk starts again)
+    LocalDate today = first.plusDays(1700);
+    CryptoPortfolio.Valuer chart = new CryptoPortfolio.Valuer(rows, prices);
+    List<LocalDate> asked = new java.util.ArrayList<>(com.rondinella.moneymanageapi.networth.NetWorth.days(first, today));
+    asked.add(today.minusDays(30));
+    for (LocalDate day : asked) {
+      assertEquals(CryptoPortfolio.valueOn(rows, prices, day), chart.valueOn(day), day.toString());
+    }
+    // any order, the same day twice
+    CryptoPortfolio.Valuer shuffled = new CryptoPortfolio.Valuer(rows, prices);
+    for (int i = 0; i < 300; i++) {
+      LocalDate day = first.plusDays(random.nextInt(1830) - 3);
+      assertEquals(CryptoPortfolio.valueOn(rows, prices, day), shuffled.valueOn(day), day.toString());
+      assertEquals(CryptoPortfolio.valueOn(rows, prices, day), shuffled.valueOn(day), "again " + day);
+    }
   }
 
   private static CryptoMovement mv(String source, CryptoMovement.Kind kind, LocalDate day, String asset, String units,
