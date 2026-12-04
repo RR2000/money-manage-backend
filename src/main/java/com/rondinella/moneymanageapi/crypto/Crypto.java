@@ -55,6 +55,15 @@ public class Crypto {
       return movements.isEmpty() ? BigDecimal.ZERO : CryptoPortfolio.valueOn(movements, prices, day);
     }
 
+    /** the value of many days, the same as {@link #valueOn} but without making the walk ready again for each day */
+    public java.util.function.Function<LocalDate, BigDecimal> valuer() {
+      if (movements.isEmpty()) {
+        return day -> BigDecimal.ZERO;
+      }
+      CryptoPortfolio.Valuer valuer = new CryptoPortfolio.Valuer(movements, prices);
+      return valuer::valueOn;
+    }
+
     public LocalDate firstDay() {
       return movements.stream().map(CryptoMovement::getDay).min(Comparator.naturalOrder()).orElse(null);
     }
@@ -143,8 +152,9 @@ public class Crypto {
     LocalDate first = s.firstDay();
     if (first != null) {
       LocalDate from = first.isBefore(today.minusYears(10)) ? today.minusYears(10) : first;
+      java.util.function.Function<LocalDate, BigDecimal> value = s.valuer();
       for (LocalDate day : NetWorth.days(from, today)) {
-        history.add(new Point(day, s.valueOn(day)));
+        history.add(new Point(day, value.apply(day)));
       }
     }
     List<String> sources = s.movements().stream().map(CryptoMovement::getSource).distinct().sorted().toList();

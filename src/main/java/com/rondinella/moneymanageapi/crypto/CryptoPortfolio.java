@@ -110,14 +110,20 @@ public final class CryptoPortfolio {
   }
 
   static State walk(List<CryptoMovement> movements, Pricer pricer, LocalDate day) {
+    Map<CryptoMovement, CryptoMovement> transfers = transfers(movements);
+    return walk(pricer, transfers, sorted(movements, transfers), day);
+  }
+
+  /** the same walk on movements already paired ({@code transfers}) and put in order ({@code order}) */
+  private static State walk(Pricer pricer, Map<CryptoMovement, CryptoMovement> transfers, List<CryptoMovement> order,
+                            LocalDate day) {
     Map<String, BigDecimal> units = new TreeMap<>();
     Map<String, BigDecimal> cost = new TreeMap<>();
     BigDecimal realised = BigDecimal.ZERO;
     BigDecimal income = BigDecimal.ZERO;
-    Map<CryptoMovement, CryptoMovement> transfers = transfers(movements);
     Map<CryptoMovement, BigDecimal> withdrawnCost = new java.util.IdentityHashMap<>();
     List<Sale> sales = new ArrayList<>();
-    for (CryptoMovement m : sorted(movements, transfers)) {
+    for (CryptoMovement m : order) {
       if (m.getDay().isAfter(day)) {
         break;
       }
@@ -418,7 +424,10 @@ public final class CryptoPortfolio {
   }
 
   static List<Holding> holdings(List<CryptoMovement> movements, Pricer pricer, LocalDate day) {
-    State s = walk(movements, pricer, day);
+    return holdings(walk(movements, pricer, day), pricer, day);
+  }
+
+  private static List<Holding> holdings(State s, Pricer pricer, LocalDate day) {
     List<Holding> out = new ArrayList<>();
     s.units().forEach((k, u) -> {
       if (u.abs().compareTo(DUST) < 0) {
@@ -461,11 +470,36 @@ public final class CryptoPortfolio {
   }
 
   static BigDecimal valueOn(List<CryptoMovement> movements, Pricer pricer, LocalDate day) {
+    return sum(holdings(movements, pricer, day));
+  }
+
+  private static BigDecimal sum(List<Holding> holdings) {
     BigDecimal sum = BigDecimal.ZERO;
-    for (Holding h : holdings(movements, pricer, day)) {
+    for (Holding h : holdings) {
       sum = sum.add(nz(h.value()));
     }
     return sum;
+  }
+
+  /**
+   * The value of many days of the same movements, as {@link #valueOn} gives it: the prices, the transfers between the
+   * user's accounts and the order of the walk do not depend on the day, so they are made once, not once a day (the
+   * pairing compares every deposit with every withdrawal). The movements must not change while it is used.
+   */
+  public static final class Valuer {
+    private final Pricer pricer;
+    private final Map<CryptoMovement, CryptoMovement> transfers;
+    private final List<CryptoMovement> order;
+
+    public Valuer(List<CryptoMovement> movements, Map<String, NavigableMap<LocalDate, BigDecimal>> prices) {
+      this.pricer = new Pricer(movements, prices);
+      this.transfers = transfers(movements);
+      this.order = sorted(movements, transfers);
+    }
+
+    public BigDecimal valueOn(LocalDate day) {
+      return sum(holdings(walk(pricer, transfers, order, day), pricer, day));
+    }
   }
 
   private static List<CryptoMovement> sorted(List<CryptoMovement> movements, Map<CryptoMovement, CryptoMovement> transfers) {

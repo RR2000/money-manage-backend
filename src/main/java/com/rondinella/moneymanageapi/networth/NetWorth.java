@@ -90,10 +90,14 @@ public class NetWorth {
                            com.rondinella.moneymanageapi.taxes.Taxes.Latent latent, BigDecimal netOfLatent) {
   }
 
-  /** what is in the total besides accounts and investments */
+  /**
+   * what is in the total besides accounts and investments; {@code cryptoValue}: the crypto of a day, made ready once for
+   * all the days
+   */
   private record Owned(List<RealEstate> estates, Map<Long, RealEstateTimeline> timelines, List<OtherAsset> others,
                        List<Debt> debts, List<NavigableMap<LocalDate, BigDecimal>> pensions, Map<Long, Debt> debtsById,
                        com.rondinella.moneymanageapi.crypto.Crypto.Snapshot crypto,
+                       java.util.function.Function<LocalDate, BigDecimal> cryptoValue,
                        Map<Long, NavigableMap<LocalDate, com.rondinella.moneymanageapi.assets.CreditMovements.Sums>> credits,
                        com.rondinella.moneymanageapi.taxes.TaxRules.Ledger taxes) {
   }
@@ -142,8 +146,33 @@ public class NetWorth {
     this.debts = debts;
   }
 
+  /**
+   * How long each step of {@link #compute} took, in milliseconds, in the order they ran: for the Server-Timing header,
+   * so that a slow chart can be measured from outside.
+   */
+  public static final class Timings {
+    private final Map<String, Long> steps = new java.util.LinkedHashMap<>();
+    private long last = System.nanoTime();
+
+    void mark(String step) {
+      long now = System.nanoTime();
+      steps.merge(step, (now - last) / 1_000_000, Long::sum);
+      last = now;
+    }
+
+    /** {@code cash;dur=12, crypto;dur=340, ...} */
+    public String header() {
+      return String.join(", ", steps.entrySet().stream().map(e -> e.getKey() + ";dur=" + e.getValue()).toList());
+    }
+  }
+
   /** From {@code from} (null: the first day with data) to {@code today}. */
   public Answer compute(LocalDate from, LocalDate today) {
+    return compute(from, today, new Timings());
+  }
+
+  /** the same, each step timed in {@code timings} */
+  public Answer compute(LocalDate from, LocalDate today, Timings timings) {
     // the balances of every account by day, and the currency of each (the most used)
     Map<String, NavigableMap<LocalDate, BigDecimal>> balances = new HashMap<>();
     for (DailyBalance b : dailyBalances.findAllByOrderByAccountAscDateAsc()) {
@@ -175,6 +204,7 @@ public class NetWorth {
       }
     }
 
+    timings.mark("cash");
     List<RealEstate> estates = new ArrayList<>();
     int excludedEstates = 0;
     for (RealEstate estate : realEstates.findAll()) {
@@ -208,11 +238,19 @@ public class NetWorth {
         otherCurrencies.add(currency);
       }
     }
+    Map<Long, RealEstateTimeline> timelines = realEstateService.timelines();
+    List<NavigableMap<LocalDate, BigDecimal>> pensions = pensionFunds.euroTimelines();
     Map<Long, Debt> debtsById = new HashMap<>();
     debts.findAll().forEach(d -> debtsById.put(d.getId(), d));
+    timings.mark("assets");
     com.rondinella.moneymanageapi.crypto.Crypto.Snapshot coins = crypto.snapshot();
-    Owned owned = new Owned(estates, realEstateService.timelines(), others, owed, pensionFunds.euroTimelines(), debtsById,
-        coins, assets.credits(), taxes.ledger(coins, today));
+    java.util.function.Function<LocalDate, BigDecimal> coinValue = coins.valuer();
+    timings.mark("crypto");
+    Map<Long, NavigableMap<LocalDate, com.rondinella.moneymanageapi.assets.CreditMovements.Sums>> credits = assets.credits();
+    timings.mark("assets");
+    com.rondinella.moneymanageapi.taxes.TaxRules.Ledger ledger = taxes.ledger(coins, today);
+    timings.mark("taxes");
+    Owned owned = new Owned(estates, timelines, others, owed, pensions, debtsById, coins, coinValue, credits, ledger);
 
     LocalDate start = from != null ? from : firstDay(owned, today);
     if (start.isAfter(today)) {
@@ -225,16 +263,20 @@ public class NetWorth {
     int instruments = brokerTransactions.findDistinctIsin().size();
     NavigableMap<LocalDate, BigDecimal> worth = instruments == 0 ? new TreeMap<>()
         : investments(start.isBefore(before) ? start : before, today);
+    timings.mark("investments");
 
     List<Point> points = new ArrayList<>();
     for (LocalDate day : days(start, today)) {
       points.add(real(point(day, cash, worth, owned), today));
     }
+    Point beforePoint = real(point(before, cash, worth, owned), today);
+    timings.mark("points");
     Point now = points.getLast();
     com.rondinella.moneymanageapi.taxes.Taxes.Latent latent = taxes.latent(coins, today);
     TaxesToday taxesToday = new TaxesToday(owned.taxes().open(), owned.taxes().owedOn(today), latent,
         now.total().subtract(latent.total()));
-    return new Answer(CURRENCY, start, now, real(point(before, cash, worth, owned), today), points, accounts,
+    timings.mark("taxes");
+    return new Answer(CURRENCY, start, now, beforePoint, points, accounts,
         estates.size(), others.size(), owed.size(), instruments,
         new Excluded(excludedAccounts, excludedEstates, excludedOthers, excludedDebts, List.copyOf(otherCurrencies)),
         taxesToday);
@@ -330,7 +372,7 @@ public class NetWorth {
     }
     // the taxes on the gains realised by then, until they are paid
     debts = debts.subtract(owned.taxes().owedOn(day));
-    BigDecimal coins = owned.crypto().valueOn(day);
+    BigDecimal coins = owned.cryptoValue().apply(day);
     BigDecimal total = money.add(investments).add(property).add(things).add(pension).add(coins).add(debts);
     return new Point(day, money, investments, property, things, pension, coins, debts, total, total, saved, lent,
         BigDecimal.ONE);
