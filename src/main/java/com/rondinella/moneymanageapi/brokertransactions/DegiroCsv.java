@@ -74,6 +74,48 @@ public final class DegiroCsv {
   private DegiroCsv() {
   }
 
+  /** the three exports */
+  public enum Export { TRANSACTIONS, PORTFOLIO, ACCOUNT }
+
+  /**
+   * Which exports the header of a file has the columns of, as the readers below look for them: the executions (date,
+   * ISIN, quantity, price), the account statement (date or value date, description, change), the portfolio (ISIN or
+   * symbol, quantity or amount; and no date, which tells it from the executions: its reader does not need it absent).
+   * Empty: not a Degiro export, or not readable.
+   */
+  public static java.util.Set<Export> exports(String csv) {
+    java.util.Set<Export> out = java.util.EnumSet.noneOf(Export.class);
+    Table t;
+    try {
+      t = table(csv);
+    } catch (RuntimeException e) {
+      return out;
+    }
+    if (tradesShape(t)) {
+      out.add(Export.TRANSACTIONS);
+    }
+    if (accountShape(t)) {
+      out.add(Export.ACCOUNT);
+    }
+    if (portfolioShape(t) && t.column(DATE) < 0 && t.optionalColumn(VALUE_DATE) < 0) {
+      out.add(Export.PORTFOLIO);
+    }
+    return out;
+  }
+
+  private static boolean tradesShape(Table t) {
+    return t.column(DATE) >= 0 && t.column(ISIN) >= 0 && t.column(QUANTITY) >= 0 && t.column(PRICE) >= 0;
+  }
+
+  private static boolean portfolioShape(Table t) {
+    return t.column(HOLDING_ISIN) >= 0 && t.column(HOLDING_QUANTITY) >= 0;
+  }
+
+  private static boolean accountShape(Table t) {
+    return (t.column(DATE) >= 0 || t.optionalColumn(VALUE_DATE) >= 0) && t.column(DESCRIPTION) >= 0
+        && t.column(CHANGE) >= 0;
+  }
+
   public static List<Trade> trades(String csv) {
     Table t = table(csv);
     int date = t.column(DATE);
@@ -84,7 +126,7 @@ public final class DegiroCsv {
     int price = t.column(PRICE);
     int fee = t.prefixColumn(FEE_PREFIXES);
     int orderId = t.optionalColumn(ORDER_ID);
-    if (date < 0 || isin < 0 || quantity < 0 || price < 0) {
+    if (!tradesShape(t)) {
       throw new IllegalArgumentException("not a Degiro transactions export");
     }
     List<Trade> trades = new ArrayList<>();
@@ -113,7 +155,7 @@ public final class DegiroCsv {
     int product = t.column(PRODUCT);
     int isin = t.column(HOLDING_ISIN);
     int quantity = t.column(HOLDING_QUANTITY);
-    if (isin < 0 || quantity < 0) {
+    if (!portfolioShape(t)) {
       throw new IllegalArgumentException("not a Degiro portfolio export");
     }
     java.util.Map<String, Holding> byIsin = new java.util.LinkedHashMap<>();
@@ -145,7 +187,7 @@ public final class DegiroCsv {
     int valueDate = t.optionalColumn(VALUE_DATE);
     int description = t.column(DESCRIPTION);
     int change = t.column(CHANGE);
-    if ((date < 0 && valueDate < 0) || description < 0 || change < 0) {
+    if (!accountShape(t)) {
       throw new IllegalArgumentException("not a Degiro account export");
     }
     List<CashMovement> movements = new ArrayList<>();

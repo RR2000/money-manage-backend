@@ -66,6 +66,14 @@ class HypeImportTests {
     JsonNode written = send(auth, pdf, "newAccount", "Hype prova", false);
     assertEquals(3, written.get("account").get("added").asInt());
     assertEquals(0, written.get("account").get("balanceMismatches").asInt(), "the balance of every day is the statement's");
+    // the real import is in the history of the imports, the dry run is not
+    JsonNode history = JSON.readTree(mvc.perform(get("/api/imports/recent").header("Authorization", auth))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    assertEquals(1, history.size());
+    assertEquals("HYPE_YEARLY", history.get(0).get("kind").asString());
+    assertEquals("Hype prova", history.get(0).get("account").asString());
+    assertEquals(3, history.get(0).get("added").asInt());
+    assertEquals("hype-2020.pdf", history.get(0).get("fileNames").get(0).asString());
 
     JsonNode again = send(auth, pdf, "account", "Hype prova", false);
     assertEquals(3, again.get("account").get("matched").asInt());

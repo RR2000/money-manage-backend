@@ -36,8 +36,16 @@ public class BankTransactionsController {
     return ResponseEntity.status(HttpStatus.OK).body(bankTransactionService.findAllAccounts());
   }
 
+  /**
+   * The movements of a bank's file added (201, the rows saved); with {@code dryRun=true} only what would be written
+   * (200, {@link BankTransactionService.UploadPreview}), nothing saved.
+   */
   @PostMapping(value = "/{bankName}/upload", consumes = "multipart/form-data")
-  public ResponseEntity<?> uploadTransactions(@RequestParam MultipartFile multipartFile, @PathVariable BankName bankName) {
+  public ResponseEntity<?> uploadTransactions(@RequestParam MultipartFile multipartFile, @PathVariable BankName bankName,
+                                              @RequestParam(defaultValue = "false") boolean dryRun) {
+    if (dryRun) {
+      return ResponseEntity.ok(bankTransactionService.previewFromMultipartFile(multipartFile, bankName));
+    }
     return ResponseEntity.status(HttpStatus.CREATED).body(bankTransactionService.addTransactionsFromMultipartFile(multipartFile, bankName));
   }
 }

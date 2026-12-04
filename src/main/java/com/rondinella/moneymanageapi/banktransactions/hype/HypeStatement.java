@@ -107,6 +107,26 @@ public final class HypeStatement {
     return !pages.isEmpty() && LIST_TITLE.matcher(pages.getFirst()).find() ? Format.MOVEMENTS : Format.YEARLY;
   }
 
+  /** the bank behind Hype: on the first page of both formats */
+  public static final String BANK = "Banca Sella";
+  /** the brand: on the first page of a yearly statement (any case), not of a list */
+  public static final String BRAND = "hype";
+
+  /**
+   * Whether the text of a first page is a Hype PDF, and in which format: a list has its title ({@link #format}) and
+   * {@link #BANK}; a yearly statement has {@link #BANK} and {@link #BRAND}. Null: not a Hype PDF. Reading does not
+   * depend on it: {@link #parse} takes any text.
+   */
+  public static Format detect(String firstPage) {
+    if (firstPage == null || !firstPage.contains(BANK)) {
+      return null;
+    }
+    if (format(List.of(firstPage)) == Format.MOVEMENTS) {
+      return Format.MOVEMENTS;
+    }
+    return firstPage.toLowerCase(java.util.Locale.ROOT).contains(BRAND) ? Format.YEARLY : null;
+  }
+
   /** the statement from the text of its pages, in its format */
   public static Statement parse(List<String> pages) {
     return format(pages) == Format.MOVEMENTS ? parseList(pages) : parseYearly(pages);

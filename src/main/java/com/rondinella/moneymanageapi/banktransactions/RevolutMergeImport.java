@@ -2,6 +2,8 @@ package com.rondinella.moneymanageapi.banktransactions;
 
 import com.rondinella.moneymanageapi.categories.Categorizer;
 import com.rondinella.moneymanageapi.common.ApiError;
+import com.rondinella.moneymanageapi.imports.ImportKind;
+import com.rondinella.moneymanageapi.imports.ImportLog;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -54,14 +56,17 @@ public class RevolutMergeImport {
   private final BankTransactionService transactionService;
   private final Categorizer categorizer;
   private final com.rondinella.moneymanageapi.savings.DerivedAccounts derived;
+  private final ImportLog log;
 
   public RevolutMergeImport(BankTransactionRepository transactions, BankTransactionService transactionService,
                             Categorizer categorizer,
-                            @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.savings.DerivedAccounts derived) {
+                            @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.savings.DerivedAccounts derived,
+                            ImportLog log) {
     this.transactions = transactions;
     this.transactionService = transactionService;
     this.categorizer = categorizer;
     this.derived = derived;
+    this.log = log;
   }
 
   /** the account the rows go into: its name, and whether it is made by the merge */
@@ -82,7 +87,14 @@ public class RevolutMergeImport {
       throw new ApiError(HttpStatus.BAD_REQUEST, "FILE_UNREADABLE", "Cannot read the Revolut statement: " + e.getMessage(),
           Map.of("bank", "Revolut"), e);
     }
-    return merge(target, rows, product, dryRun);
+    Result result = merge(target, rows, product, dryRun);
+    if (!dryRun) {
+      boolean savings = RevolutMerge.SAVINGS_PRODUCT.equalsIgnoreCase(result.product());
+      log.record((savings ? ImportKind.REVOLUT_SAVINGS : ImportKind.REVOLUT).name(),
+          List.of(file.getOriginalFilename() == null ? "" : file.getOriginalFilename()), result.account(),
+          result.added(), result.matched(), result.ambiguous(), true, "product " + result.product());
+    }
+    return result;
   }
 
   /** the account {@code accountId} (by the id of its page), or a new one named {@code newAccount} */
@@ -124,10 +136,7 @@ public class RevolutMergeImport {
     // the products of the file (sections of a statement), and the one merged: the one asked, else the current account
     Map<String, Integer> products = new java.util.TreeMap<>();
     rows.forEach(r -> products.merge(r.product(), 1, Integer::sum));
-    String wanted = product != null && !product.isBlank() ? product.strip()
-        : products.containsKey("Current") ? "Current"
-        : products.keySet().stream().filter(p -> p.startsWith("Personal Account (EUR")).findFirst()
-            .orElse(products.isEmpty() ? "Current" : products.keySet().iterator().next());
+    String wanted = product != null && !product.isBlank() ? product.strip() : defaultProduct(products.keySet());
     List<BankTransaction> there = creating ? List.of() : transactions.findTransactionByAccountOrderByDatetimeDescIdDesc(account);
     List<RevolutMerge.Existing> existing = there.stream()
         .filter(t -> t.getSource() != BankTransaction.Source.DERIVED && t.getDatetime() != null && t.getAmount() != null)
@@ -226,6 +235,17 @@ public class RevolutMergeImport {
         plan.skipped(), fresh.isEmpty() ? null : RevolutMerge.dayOf(fresh.getFirst()).toLocalDate(),
         fresh.isEmpty() ? null : RevolutMerge.dayOf(fresh.getLast()).toLocalDate(), in, out, views(fresh),
         views(plan.ambiguous()), added, estimateFrom, days, mismatches, firstMismatch);
+  }
+
+  /**
+   * The product merged when none is asked: the current account of the file ("Current" in the plain export, the first
+   * "Personal Account (EUR...)" section of a statement), else the first product (sorted).
+   */
+  public static String defaultProduct(java.util.Collection<String> products) {
+    java.util.SortedSet<String> sorted = new java.util.TreeSet<>(products);
+    return sorted.contains("Current") ? "Current"
+        : sorted.stream().filter(p -> p.startsWith("Personal Account (EUR")).findFirst()
+            .orElse(sorted.isEmpty() ? "Current" : sorted.first());
   }
 
   private static List<RowView> views(List<RevolutMerge.Row> rows) {

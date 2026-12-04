@@ -19,6 +19,9 @@ public interface StockRepository extends JpaRepository<Stock, StockId> {
 
   long countByIsin(String isin);
 
+  /** the prices of one source of the ISIN in a span (both ends in) */
+  long countByIsinAndSymbolAndDatetimeBetween(String isin, String symbol, Timestamp from, Timestamp to);
+
   /** The newest price of the ISIN among these symbols, null if none. */
   Stock findFirstByIsinAndSymbolInOrderByDatetimeDesc(String isin, Collection<String> symbols);
 

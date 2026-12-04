@@ -1,6 +1,8 @@
 package com.rondinella.moneymanageapi.crypto;
 
 import com.rondinella.moneymanageapi.common.ApiError;
+import com.rondinella.moneymanageapi.imports.ImportKind;
+import com.rondinella.moneymanageapi.imports.ImportLog;
 import com.rondinella.moneymanageapi.networth.NetWorth;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.http.HttpStatus;
@@ -74,9 +76,11 @@ public class Crypto {
   private final CryptoHistory history;
   private final Map<String, CryptoImporter> importers;
   private final CryptoWallets wallets;
+  private final ImportLog importLog;
 
   public Crypto(CryptoMovementRepository movements, CryptoPrices prices, CryptoHistory history,
-                List<CryptoImporter> importers, CryptoWallets wallets) {
+                List<CryptoImporter> importers, CryptoWallets wallets, ImportLog log) {
+    this.importLog = log;
     this.movements = movements;
     this.prices = prices;
     this.history = history;
@@ -224,6 +228,11 @@ public class Crypto {
         history.backfillInBackground(firstDays);
       }
       added = fresh.size();
+    }
+    if (!dryRun) {
+      importLog.record((BinanceCryptoImporter.SOURCE.equals(key) ? ImportKind.BINANCE : ImportKind.REVOLUT_CRYPTO).name(),
+          List.of(file.getOriginalFilename() == null ? "" : file.getOriginalFilename()), null, added,
+          rows.size() - fresh.size(), null, true, "source " + key);
     }
     return new ImportResult(dryRun, key, rows.size(), rows.size() - fresh.size(), fresh.size(), byKind,
         fresh.stream().map(CryptoMovement::getDay).min(Comparator.naturalOrder()).orElse(null),
