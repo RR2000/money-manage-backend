@@ -173,6 +173,23 @@ public class BinanceCryptoImporter implements CryptoImporter {
     }
   }
 
+  /** the columns read (the user id column is never read) */
+  public static final List<String> COLUMNS = List.of("Time", "Account", "Operation", "Coin", "Change");
+
+  /** the columns by name, without the byte order mark */
+  private static Map<String, Integer> header(String[] header) {
+    Map<String, Integer> h = new HashMap<>();
+    for (int i = 0; i < header.length; i++) {
+      h.put(header[i].strip().replace("﻿", ""), i);
+    }
+    return h;
+  }
+
+  /** whether a header line is the one of the transaction history: all the {@link #COLUMNS} */
+  public static boolean isHeader(String[] header) {
+    return header != null && header(header).keySet().containsAll(COLUMNS);
+  }
+
   static List<Line> lines(String text) {
     List<Line> out = new ArrayList<>();
     try (CSVReader reader = new CSVReader(new StringReader(text))) {
@@ -180,11 +197,8 @@ public class BinanceCryptoImporter implements CryptoImporter {
       if (header == null) {
         return out;
       }
-      Map<String, Integer> h = new HashMap<>();
-      for (int i = 0; i < header.length; i++) {
-        h.put(header[i].strip().replace("﻿", ""), i);
-      }
-      for (String need : List.of("Time", "Account", "Operation", "Coin", "Change")) {
+      Map<String, Integer> h = header(header);
+      for (String need : COLUMNS) {
         if (!h.containsKey(need)) {
           throw new IllegalArgumentException("not a Binance transaction history: no column " + need);
         }

@@ -38,6 +38,13 @@ public final class RevolutMerge {
   public static final int DAYS = 2;
   /** the product of the rows of a savings statement (it has no section title) */
   public static final String SAVINGS_PRODUCT = "Instant Access Savings (EUR)";
+  /** the column that tells the plain export */
+  public static final String STARTED = "Started Date";
+  /** the columns the plain export must have */
+  public static final List<String> PLAIN_COLUMNS = List.of("Product", STARTED, "Description", "Amount", "Currency",
+      "State");
+  /** the column that tells a savings statement (it has no section title) */
+  public static final String SAVINGS_HEADER = "Gross Interest Rate Earned";
   private static final DateTimeFormatter WHEN = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
   /** a row of the statement; {@code balance}: of the product after the row, null when the file has none */
@@ -78,7 +85,7 @@ public final class RevolutMerge {
     if (lines.isEmpty()) {
       return List.of();
     }
-    boolean plain = Arrays.stream(lines.getFirst()).anyMatch(h -> h.strip().replace("﻿", "").equals("Started Date"));
+    boolean plain = Arrays.stream(lines.getFirst()).anyMatch(h -> h.strip().replace("﻿", "").equals(STARTED));
     // the header line of a savings statement: "Date" with the BOM, or read with the wrong encoding ("ï»¿Date")
     for (String[] l : lines) {
       if (l.length > 0) {
@@ -108,7 +115,7 @@ public final class RevolutMerge {
       if (first.equals("Date")) {
         header = r;
         // a savings statement has no section title: its product, in euro
-        if (title == null && Arrays.stream(r).anyMatch(h -> h.strip().equals("Gross Interest Rate Earned"))) {
+        if (title == null && Arrays.stream(r).anyMatch(h -> h.strip().equals(SAVINGS_HEADER))) {
           title = SAVINGS_PRODUCT;
           currency = "EUR";
         }
@@ -212,7 +219,7 @@ public final class RevolutMerge {
       for (int i = 0; i < headers.length; i++) {
         col.put(headers[i].strip().replace("﻿", ""), i);
       }
-      for (String needed : List.of("Product", "Started Date", "Description", "Amount", "Currency", "State")) {
+      for (String needed : PLAIN_COLUMNS) {
         if (!col.containsKey(needed)) {
           throw new IllegalArgumentException("not a Revolut statement: no column " + needed);
         }

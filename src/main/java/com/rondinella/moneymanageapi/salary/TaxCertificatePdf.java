@@ -36,8 +36,16 @@ public final class TaxCertificatePdf {
   private TaxCertificatePdf() {
   }
 
+  /** the title of the employment part of the certificate */
+  public static final String TITLE = "CERTIFICAZIONE LAVORO DIPENDENTE";
+
   public static boolean is(IntesaPdf.Pages pages) {
-    return pages.items().stream().anyMatch(i -> i.text().contains("CERTIFICAZIONE LAVORO DIPENDENTE"));
+    return pages.items().stream().anyMatch(i -> i.text().contains(TITLE));
+  }
+
+  /** whether a text (the plain text of the pages) has the title of a certificate */
+  public static boolean is(String text) {
+    return text != null && text.contains(TITLE);
   }
 
   public static Certificate read(byte[] pdf) throws IOException {

@@ -29,6 +29,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import static org.hamcrest.Matchers.*;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
@@ -262,8 +263,28 @@ class InstrumentsTests {
     buy(auth, isin);
     String csv = "Data;Prezzo\n" + LocalDate.now().minusMonths(2).withDayOfMonth(1).format(DateTimeFormatter.ofPattern("dd/MM/yyyy"))
         + ";70,5\n" + LocalDate.now().minusMonths(1).withDayOfMonth(1) + ";71\n";
+    // a dry run says what would be written and writes nothing
+    String before = mvc.perform(get("/api/instruments").header("Authorization", auth))
+        .andReturn().getResponse().getContentAsString();
+    mvc.perform(post("/api/instruments/{isin}/prices", isin).param("dryRun", "true").header("Authorization", auth)
+            .contentType("text/csv").content(csv))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.dryRun").value(true)).andExpect(jsonPath("$.rows").value(2))
+        .andExpect(jsonPath("$.replaced").value(0)).andExpect(jsonPath("$.imported").doesNotExist())
+        .andExpect(jsonPath("$.from").value(LocalDate.now().minusMonths(2).withDayOfMonth(1).toString()));
+    assertEquals(before, mvc.perform(get("/api/instruments").header("Authorization", auth))
+        .andReturn().getResponse().getContentAsString(), "the dry run writes no price");
+    mvc.perform(get("/api/imports/recent").header("Authorization", auth))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.length()").value(1))
+        .andExpect(jsonPath("$[0].kind").value("DEGIRO_TRANSACTIONS"));
     mvc.perform(post("/api/instruments/{isin}/prices", isin).header("Authorization", auth).contentType("text/csv")
             .content(csv)).andExpect(status().isOk()).andExpect(jsonPath("$.imported").value(2));
+    // the real import is in the history; a dry run of the same file finds the 2 prices it would replace
+    mvc.perform(get("/api/imports/recent").header("Authorization", auth))
+        .andExpect(jsonPath("$.length()").value(2)).andExpect(jsonPath("$[0].kind").value("PRICES"))
+        .andExpect(jsonPath("$[0].added").value(2)).andExpect(jsonPath("$[0].matched").value(0));
+    mvc.perform(post("/api/instruments/{isin}/prices", isin).param("dryRun", "true").header("Authorization", auth)
+            .contentType("text/csv").content(csv))
+        .andExpect(status().isOk()).andExpect(jsonPath("$.replaced").value(2));
     mvc.perform(get("/api/instruments").header("Authorization", auth))
         .andExpect(jsonPath("$.alphaVantage").value(false))
         .andExpect(jsonPath("$.instruments[0].source").value("csv"))

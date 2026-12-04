@@ -4,6 +4,8 @@ import com.rondinella.moneymanageapi.banktransactions.BankTransactionService;
 import com.rondinella.moneymanageapi.common.ApiError;
 import com.rondinella.moneymanageapi.common.Utils;
 import com.rondinella.moneymanageapi.common.dtos.GraphPointsDto;
+import com.rondinella.moneymanageapi.imports.ImportKind;
+import com.rondinella.moneymanageapi.imports.ImportLog;
 import com.rondinella.moneymanageapi.stocks.Stock;
 import com.rondinella.moneymanageapi.stocks.StockPrices;
 import org.springframework.http.HttpStatus;
@@ -33,12 +35,14 @@ public class BrokerTransactionService {
   BankTransactionService bankTransactionService;
   final
   StockPrices stockPrices;
+  final ImportLog log;
 
   public BrokerTransactionService(BrokerTransactionRepository brokerTransactionRepository, BankTransactionService bankTransactionService,
-                                  StockPrices stockPrices) {
+                                  StockPrices stockPrices, ImportLog log) {
     this.brokerTransactionRepository = brokerTransactionRepository;
     this.stockPrices = stockPrices;
     this.bankTransactionService = bankTransactionService;
+    this.log = log;
   }
 
   /** One execution as the API shows it: what was imported, never converted. */
@@ -110,7 +114,11 @@ public class BrokerTransactionService {
    * price. Equal executions are counted: n in the file and m already there update m rows and add n - m.
    */
   private List<BrokerTransaction> addTrades(List<DegiroCsv.Trade> trades) {
-    return brokerTransactionRepository.saveAllAndFlush(plan(trades, true).stream().map(Planned::row).toList());
+    List<Planned> planned = plan(trades, true);
+    List<BrokerTransaction> saved = brokerTransactionRepository.saveAllAndFlush(planned.stream().map(Planned::row).toList());
+    int there = (int) planned.stream().filter(Planned::there).count();
+    log.record(ImportKind.DEGIRO_TRANSACTIONS.name(), null, null, planned.size() - there, there, null, true, null);
+    return saved;
   }
 
   /** one row of the file: the execution it is (one there, updated; or a new one), and whether it was there */
