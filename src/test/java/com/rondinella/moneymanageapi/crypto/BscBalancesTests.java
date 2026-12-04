@@ -188,5 +188,10 @@ public class BscBalancesTests {
     CryptoAddress wallet = new CryptoAddress();
     wallet.setKind(CryptoAddress.Kind.WALLET);
     assertFalse(CryptoAddresses.holdsMoney(wallet));
+    router.setAddress("0x" + "1".repeat(40));
+    staking.setAddress("0x" + "2".repeat(40));
+    wallet.setAddress("0x" + "3".repeat(40));
+    // the contracts the wallets' DeFi positions are looked for among
+    assertEquals(java.util.Set.of(staking.getAddress()), CryptoAddresses.holdingMoney(List.of(router, staking, wallet)));
   }
 }
