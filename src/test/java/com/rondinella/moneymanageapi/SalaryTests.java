@@ -134,6 +134,8 @@ class SalaryTests {
     same("30.00", mar.get("overtime"));
     same("150.00", mar.get("tfrToFund"));
     same("2000.00", months.get(1).get("thirteenthPay"));
+    same("2000.00", mar.get("basePay"));
+    same("0", months.get(1).get("basePay"));
 
     JsonNode y2025 = overview.get("years").get(0);
     assertEquals(2025, y2025.get("year").asInt());
