@@ -27,6 +27,8 @@ import java.util.Map;
 public class RevolutCryptoImporter implements CryptoImporter {
 
   public static final String SOURCE = "REVOLUT";
+  /** the title of a crypto section (the interest of a savings account has one too: no crypto row follows it) */
+  public static final String SECTION = "Transaction statement (only";
   private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("dd.MM.yy");
 
   @Override
@@ -50,7 +52,7 @@ public class RevolutCryptoImporter implements CryptoImporter {
     Map<String, Integer> header = null;
     for (String[] r : lines) {
       String first = r.length == 0 ? "" : r[0].strip();
-      if (first.startsWith("Transaction statement (only")) {
+      if (first.startsWith(SECTION)) {
         kind = kindOf(first);
         header = null;
         continue;

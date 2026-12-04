@@ -5,6 +5,8 @@ import com.rondinella.moneymanageapi.banktransactions.BankTransaction;
 import com.rondinella.moneymanageapi.banktransactions.BankTransactionRepository;
 import com.rondinella.moneymanageapi.banktransactions.intesa.IntesaPdf;
 import com.rondinella.moneymanageapi.common.ApiError;
+import com.rondinella.moneymanageapi.imports.ImportKind;
+import com.rondinella.moneymanageapi.imports.ImportLog;
 import com.rondinella.moneymanageapi.pension.PensionFund;
 import com.rondinella.moneymanageapi.pension.PensionFundRepository;
 import com.rondinella.moneymanageapi.pension.PensionFundValue;
@@ -120,10 +122,11 @@ public class Salary {
   private final PensionFundRepository funds;
   private final PensionFundValueRepository fundValues;
   private final PensionFunds pension;
+  private final ImportLog log;
 
   public Salary(PayslipRepository payslips, PayslipLineRepository lines, TaxCertificateRepository certificates,
                 BankTransactionRepository transactions, PensionFundRepository funds,
-                PensionFundValueRepository fundValues, PensionFunds pension) {
+                PensionFundValueRepository fundValues, PensionFunds pension, ImportLog log) {
     this.payslips = payslips;
     this.lines = lines;
     this.certificates = certificates;
@@ -131,6 +134,7 @@ public class Salary {
     this.funds = funds;
     this.fundValues = fundValues;
     this.pension = pension;
+    this.log = log;
   }
 
   // ---------------------------------------------------------------- import
@@ -205,6 +209,15 @@ public class Salary {
       } else {
         views.add(new FileView(name, null, null, Status.UNREADABLE, null, null, List.of()));
       }
+    }
+    if (!dryRun) {
+      boolean certificatesOnly = views.stream().allMatch(v -> v.kind() == Kind.CERTIFICATE);
+      int there = (int) views.stream().filter(v -> v.status() == Status.THERE).count();
+      log.record((certificatesOnly ? ImportKind.TAX_CERTIFICATE : ImportKind.PAYSLIP).name(),
+          files.stream().map(f -> f.getOriginalFilename() == null ? "" : f.getOriginalFilename()).toList(), null,
+          added + addedCertificates, there, null,
+          views.stream().allMatch(v -> v.status() == Status.NEW || v.status() == Status.THERE),
+          "payslips " + added + ", certificates " + addedCertificates);
     }
     return new ImportResult(dryRun, views, added, addedCertificates);
   }

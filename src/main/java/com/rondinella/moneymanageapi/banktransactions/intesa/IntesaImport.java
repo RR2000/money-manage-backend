@@ -9,6 +9,8 @@ import com.rondinella.moneymanageapi.banktransactions.intesa.IntesaStatement.Par
 import com.rondinella.moneymanageapi.banktransactions.intesa.IntesaStatement.Section;
 import com.rondinella.moneymanageapi.banktransactions.intesa.IntesaStatement.Statement;
 import com.rondinella.moneymanageapi.common.ApiError;
+import com.rondinella.moneymanageapi.imports.ImportKind;
+import com.rondinella.moneymanageapi.imports.ImportLog;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -70,10 +72,12 @@ public class IntesaImport {
 
   private final RevolutMergeImport merge;
   private final BankTransactionRepository transactions;
+  private final ImportLog log;
 
-  public IntesaImport(RevolutMergeImport merge, BankTransactionRepository transactions) {
+  public IntesaImport(RevolutMergeImport merge, BankTransactionRepository transactions, ImportLog log) {
     this.merge = merge;
     this.transactions = transactions;
+    this.log = log;
   }
 
   @Transactional
@@ -104,6 +108,18 @@ public class IntesaImport {
         : merge.merge(account, rows.get(Part.ACCOUNT), CURRENT, dryRun);
     RevolutMergeImport.Result salvadanaioResult = rows.get(Part.SALVADANAIO).isEmpty() ? null
         : merge.merge(salvadanaio, rows.get(Part.SALVADANAIO), SALVADANAIO, dryRun);
+    if (!dryRun) {
+      int ok = (int) quarters.stream().filter(QuarterView::ok).count();
+      List<RevolutMergeImport.Result> merged = java.util.stream.Stream.of(accountResult, salvadanaioResult)
+          .filter(java.util.Objects::nonNull).toList();
+      log.record(ImportKind.INTESA_PDF.name(),
+          files.stream().map(f -> f.getOriginalFilename() == null ? "" : f.getOriginalFilename()).toList(),
+          account.account(), merged.stream().mapToInt(RevolutMergeImport.Result::added).sum(),
+          merged.stream().mapToInt(RevolutMergeImport.Result::matched).sum(),
+          merged.stream().mapToInt(RevolutMergeImport.Result::ambiguous).sum(), ok == quarters.size(),
+          "quarters ok " + ok + "/" + quarters.size()
+              + (salvadanaioResult == null ? "" : ", salvadanaio " + salvadanaio.account()));
+    }
     return new Result(dryRun, quarters, (int) quarters.stream().filter(QuarterView::ok).count(), accountResult,
         salvadanaioResult);
   }

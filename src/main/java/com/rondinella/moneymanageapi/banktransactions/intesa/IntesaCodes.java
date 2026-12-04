@@ -59,6 +59,19 @@ public final class IntesaCodes {
     return l == null ? UNKNOWN : l;
   }
 
+  /**
+   * A plain text of the pages (one piece per line) decoded as {@link IntesaPdf} decodes its pieces: the letters
+   * learned from the lines, every line decoded. A text without private codes stays as it is.
+   */
+  public static String decodeText(String text) {
+    List<String> lines = List.of(text.split("\\R"));
+    Map<Integer, Character> letters = learn(lines);
+    if (letters.isEmpty() && text.codePoints().noneMatch(IntesaCodes::isPrivate)) {
+      return text;
+    }
+    return String.join("\n", lines.stream().map(l -> decode(l, letters)).toList());
+  }
+
   private static boolean fixed(int c) {
     return !isPrivate(c) || (c >= DIGIT0 && c <= DIGIT0 + 9) || FIXED.containsKey(c);
   }

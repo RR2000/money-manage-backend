@@ -36,6 +36,11 @@ class ApiTokenRulesTests {
     assertEquals(Optional.of("API_READ_ONLY"), read("PUT", "/api/money-accounts/movements"));
     assertEquals(Optional.of("API_READ_ONLY"), read("DELETE", "/api/money-accounts/abc123/movements"));
     assertEquals(Optional.of("API_READ_ONLY"), read("POST", "/api/money-accounts/abc123/movements/x"));
+    // what the files of an upload are: read; an upload, even its dry run (the same path), is not
+    assertEquals(Optional.empty(), read("POST", "/api/imports/detect"));
+    assertEquals(Optional.of("API_READ_ONLY"), read("POST", "/api/banks/transactions/Unicredit/upload"));
+    assertEquals(Optional.of("API_READ_ONLY"), read("POST", "/api/instruments/IE0000000011/prices"));
+    assertEquals(Optional.of("API_READ_ONLY"), read("POST", "/api/imports/revolut/merge"));
   }
 
   @Test

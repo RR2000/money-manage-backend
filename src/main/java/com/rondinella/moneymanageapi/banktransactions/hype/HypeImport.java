@@ -3,6 +3,8 @@ package com.rondinella.moneymanageapi.banktransactions.hype;
 import com.rondinella.moneymanageapi.banktransactions.RevolutMerge;
 import com.rondinella.moneymanageapi.banktransactions.RevolutMergeImport;
 import com.rondinella.moneymanageapi.common.ApiError;
+import com.rondinella.moneymanageapi.imports.ImportKind;
+import com.rondinella.moneymanageapi.imports.ImportLog;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -54,11 +56,14 @@ public class HypeImport {
 
   private final RevolutMergeImport merge;
   private final com.rondinella.moneymanageapi.banktransactions.BankTransactionRepository transactions;
+  private final ImportLog log;
 
   public HypeImport(RevolutMergeImport merge,
-                    com.rondinella.moneymanageapi.banktransactions.BankTransactionRepository transactions) {
+                    com.rondinella.moneymanageapi.banktransactions.BankTransactionRepository transactions,
+                    ImportLog log) {
     this.merge = merge;
     this.transactions = transactions;
+    this.log = log;
   }
 
   @Transactional
@@ -111,6 +116,14 @@ public class HypeImport {
     java.util.function.Predicate<RevolutMerge.Row> mayAdd = r -> first == null || !LIST.equals(r.type())
         || RevolutMerge.dayOf(r).toLocalDate().isBefore(first) || RevolutMerge.dayOf(r).toLocalDate().isAfter(last);
     RevolutMergeImport.Result result = rows.isEmpty() ? null : merge.merge(target, rows, PRODUCT, dryRun, mayAdd);
+    if (!dryRun) {
+      boolean lists = !read.isEmpty() && read.stream().allMatch(s -> s.format() == HypeStatement.Format.MOVEMENTS);
+      log.record((lists ? ImportKind.HYPE_LIST : ImportKind.HYPE_YEARLY).name(),
+          files.stream().map(f -> f.getOriginalFilename() == null ? "" : f.getOriginalFilename()).toList(),
+          target.account(), result == null ? 0 : result.added(), result == null ? 0 : result.matched(),
+          result == null ? 0 : result.ambiguous(), good.size() == files.size(),
+          "files ok " + good.size() + "/" + files.size());
+    }
     return new Result(dryRun, views, good.size(), result, opening(good, there));
   }
 

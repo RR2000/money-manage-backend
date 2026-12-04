@@ -19,6 +19,8 @@ import static org.junit.jupiter.api.Assertions.*;
 public class HypeStatementTests {
 
   public static final List<String> PAGE_1 = List.of(
+      // the markers of a yearly statement: the brand and the bank behind it
+      "Hype - Banca Sella S.p.A.",
       "ESTRATTO CONTO",
       "Saldo contabile al 31/12/2019 100,00",
       "Data Valuta",
@@ -145,6 +147,16 @@ public class HypeStatementTests {
     // the yearly statement is still read as one
     assertEquals(HypeStatement.Format.YEARLY,
         HypeStatement.parse(List.of(String.join("\n", PAGE_1), String.join("\n", PAGE_2))).format());
+  }
+
+  @Test
+  void theFormatIsToldByTheMarkersOfTheFirstPage() {
+    assertEquals(HypeStatement.Format.YEARLY, HypeStatement.detect(String.join("\n", PAGE_1)));
+    assertEquals(HypeStatement.Format.MOVEMENTS, HypeStatement.detect(String.join("\n", LIST_1)));
+    // the bank without the brand, or the brand without the bank: not a Hype PDF
+    assertNull(HypeStatement.detect(String.join("\n", PAGE_1).replace("Hype - ", "")));
+    assertNull(HypeStatement.detect(String.join("\n", LIST_1).replace("Banca Sella", "Banca Esempio")));
+    assertNull(HypeStatement.detect("ESTRATTO CONTO\nSaldo contabile al 31/12/2019 100,00"));
   }
 
   @Test
