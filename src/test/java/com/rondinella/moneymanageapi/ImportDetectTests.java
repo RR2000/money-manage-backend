@@ -174,6 +174,27 @@ class ImportDetectTests {
   }
 
   @Test
+  void aSavingsStatementGoesIntoItsDerivedSavingsAccount() throws Exception {
+    Account a = register();
+    movement(a, "Revolut");
+    // the savings account is derived from the main account's transfers until its statement replaces the estimate
+    jdbc.update("INSERT INTO " + a.schema() + ".derived_account (name, source_account, patterns, currency) "
+        + "VALUES ('Deposito Revolut', 'Revolut', 'savings', 'EUR')");
+    JsonNode files = detect(a, List.of(
+        new ImportFiles.Sample("savings.csv", ImportFiles.REVOLUT_SAVINGS.getBytes(StandardCharsets.UTF_8), null),
+        new ImportFiles.Sample("revolut.csv", ImportFiles.REVOLUT.getBytes(StandardCharsets.UTF_8), null)));
+
+    JsonNode savings = files.get(0);
+    assertEquals("REVOLUT_SAVINGS", savings.get("kind").asString());
+    assertEquals("Deposito Revolut", savings.get("account").get("name").asString());
+    assertEquals(List.of("Deposito Revolut"), texts(savings.get("account").get("candidates")));
+    assertTrue(savings.get("account").get("suggestedNew").isNull(), "never a second savings account");
+    assertTrue(savings.get("sure").asBoolean());
+    // the main account's statement never goes into the derived one
+    assertEquals(List.of("Revolut"), texts(files.get(1).get("account").get("candidates")));
+  }
+
+  @Test
   void theAccountIsGuessedAmongTheUsersAccounts() throws Exception {
     Account a = register();
     for (String account : List.of("Revolut_Current", "Revolut Bills", "Revolut Savings", "Intesa",

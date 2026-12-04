@@ -78,7 +78,7 @@ public class ImportDetection {
       throw new ApiError(HttpStatus.CONTENT_TOO_LARGE, "FILES_TOO_LARGE", "FILES_TOO_LARGE",
           Map.of("maxMb", MAX_BYTES / 1024 / 1024));
     }
-    List<String> accounts = accounts();
+    Accounts accounts = accounts();
     List<FileResult> out = new ArrayList<>();
     for (MultipartFile f : files) {
       byte[] bytes;
@@ -94,19 +94,38 @@ public class ImportDetection {
     return new Result(out);
   }
 
-  /** the accounts a file can go into: the derived ones (made from another account's rows) are never one */
-  private List<String> accounts() {
-    Set<String> made = derived.findAll().stream().map(DerivedAccount::getName).filter(java.util.Objects::nonNull)
-        .map(n -> n.toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
-    return transactions.findDistinctAccounts().stream().filter(a -> a != null && !made.contains(a.toLowerCase(
-        Locale.ROOT))).toList();
+  /**
+   * The accounts a file can go into. The derived ones (made from another account's rows) are never one, except for a
+   * savings statement: it goes into its derived savings account and replaces the estimate (RevolutMergeImport).
+   */
+  record Accounts(List<String> own, List<String> withDerived) {
+
+    List<String> forKind(ImportKind kind) {
+      return kind == ImportKind.REVOLUT_SAVINGS ? withDerived : own;
+    }
+  }
+
+  private Accounts accounts() {
+    List<String> made = derived.findAll().stream().map(DerivedAccount::getName).filter(java.util.Objects::nonNull)
+        .toList();
+    Set<String> madeLower = made.stream().map(n -> n.toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
+    List<String> own = transactions.findDistinctAccounts().stream().filter(a -> a != null && !madeLower.contains(
+        a.toLowerCase(Locale.ROOT))).toList();
+    List<String> withDerived = new ArrayList<>(own);
+    made.stream().filter(n -> withDerived.stream().noneMatch(n::equalsIgnoreCase)).forEach(withDerived::add);
+    return new Accounts(own, List.copyOf(withDerived));
+  }
+
+  /** one file against the accounts there (the same list for every kind) */
+  public FileResult detect(FileSample sample, List<String> accounts) {
+    return detect(sample, new Accounts(accounts, accounts));
   }
 
   private record Hit(ImportKind kind, int strength) {
   }
 
   /** one file against the accounts there */
-  public FileResult detect(FileSample sample, List<String> accounts) {
+  FileResult detect(FileSample sample, Accounts accounts) {
     List<Hit> hits = new ArrayList<>();
     detectors.forEach((kind, d) -> {
       int strength;
@@ -131,7 +150,7 @@ public class ImportDetection {
     AccountGuess account = null;
     if (best.kind().needsAccount()) {
       try {
-        account = detectors.get(best.kind()).account(sample, accounts);
+        account = detectors.get(best.kind()).account(sample, accounts.forKind(best.kind()));
       } catch (RuntimeException | StackOverflowError e) {
         account = null;
       }

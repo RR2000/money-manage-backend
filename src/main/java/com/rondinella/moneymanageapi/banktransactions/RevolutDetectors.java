@@ -19,7 +19,7 @@ import java.util.stream.Collectors;
  */
 public final class RevolutDetectors {
 
-  private static final List<String> SAVINGS_WORDS = List.of("saving", "risparm");
+  private static final List<String> SAVINGS_WORDS = List.of("saving", "risparm", "deposit");
 
   private RevolutDetectors() {
   }
