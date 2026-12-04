@@ -40,6 +40,18 @@ public final class ImportFiles {
       "\"Jul 8, 2025\",Deposit to 'Savings Esempio',,\"€1,500.00\",,\"€1,500.00\"",
       "\"Jul 9, 2025\",\"Net Interest Paid to 'Savings Esempio' for Jul 9, 2025\",1.50%,€0.05,,\"€1,500.05\"");
 
+  /** a Revolut statement with one section only: a pocket */
+  public static final String REVOLUT_BILLS = String.join("\n",
+      "Current Accounts Summaries,,,,,,,",
+      "Bills (EUR),,,,,,,",
+      "---------,,,,,,,",
+      "Current Accounts Transaction Statements,,,,,,,",
+      "Bills (EUR),,,,,,,",
+      "Transaction statement,,,,,,,",
+      "Date,Description,Category,Money in/out,Balance,Tax withheld,Other taxes,Fees",
+      "\"Dec 28, 2023\",To pocket EUR Bills from EUR,Transfers,€450.00,€450.00,€0.00,€0.00,€0.00",
+      "\"Jan 5, 2024\",Pagamento Esempio,Transfers,-€100.00,€350.00,€0.00,€0.00,€0.00");
+
   /** the crypto part of a Revolut statement only */
   public static final String REVOLUT_CRYPTO = String.join("\n",
       "Crypto Transaction Statements,,,,,,,,,",

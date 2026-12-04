@@ -84,14 +84,20 @@ public final class RevolutDetectors {
      */
     @Override
     public AccountGuess account(FileSample file, List<String> accounts) {
-      Set<String> product = words(RevolutMergeImport.defaultProduct(products(rows(file))));
-      return AccountGuess.ranked(accounts, a -> {
+      Set<String> products = products(rows(file));
+      Set<String> product = words(RevolutMergeImport.defaultProduct(products));
+      java.util.function.ToIntFunction<String> score = a -> {
         String l = a.toLowerCase(Locale.ROOT);
         if (!l.contains("revolut") || savingsName(a)) {
           return 0;
         }
         return 1 + (int) product.stream().filter(l::contains).count();
-      }, "Revolut");
+      };
+      AccountGuess guess = AccountGuess.ranked(accounts, score, "Revolut");
+      // a statement of one section only ("Bills (EUR)") and one account named after it ("Revolut Bills"): that one
+      boolean named = products.size() == 1 && !product.isEmpty()
+          && accounts.stream().filter(a -> score.applyAsInt(a) > 1).count() == 1;
+      return named ? guess.asNamed() : guess;
     }
   }
 

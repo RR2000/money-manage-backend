@@ -16,15 +16,22 @@ import java.util.function.ToIntFunction;
  *   <li>{@code suggestedNew}: the name of a new account to propose when none fits;</li>
  *   <li>{@code candidates}: the accounts there that could be it, best first, and {@code candidateIds} their page ids,
  *   in the same order;</li>
- *   <li>{@code fixed}: the importer decides the account itself ({@code name}), the user does not choose.</li>
+ *   <li>{@code fixed}: the importer decides the account itself ({@code name}), the user does not choose;</li>
+ *   <li>{@code named}: the file names {@code name} itself (e.g. the only section of a statement is "Bills" and
+ *   there is one account called after it): sure even with other candidates.</li>
  * </ul>
  */
 public record AccountGuess(String name, String id, String suggestedNew, List<String> candidates,
-                           List<String> candidateIds, boolean fixed) {
+                           List<String> candidateIds, boolean fixed, boolean named) {
 
   private static AccountGuess of(String name, String suggestedNew, List<String> candidates, boolean fixed) {
     return new AccountGuess(name, name == null ? null : AccountPages.idOf(name), suggestedNew, List.copyOf(candidates),
-        candidates.stream().map(AccountPages::idOf).toList(), fixed);
+        candidates.stream().map(AccountPages::idOf).toList(), fixed, false);
+  }
+
+  /** the same, with {@code name} named by the file itself */
+  public AccountGuess asNamed() {
+    return new AccountGuess(name, id, suggestedNew, candidates, candidateIds, fixed, name != null);
   }
 
   /** the account the importer itself writes into; a candidate when it is already there */
