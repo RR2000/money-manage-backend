@@ -138,6 +138,37 @@ class TokenPerformanceTests {
     assertEquals(d.plusDays(1), CryptoPortfolio.effectiveDay(d2, t));
   }
 
+  /**
+   * 08/05/2021 (made-up addresses, the units of the case): 2.033 BNB come into the main wallet from a third party, and
+   * on the same day wallet 2 pays 2 BNB to a presale. The units are within 2%, but they are two transactions with two
+   * other parties: no transfer between the wallets, one money in and one money out.
+   */
+  @Test
+  void twoWalletMovesWithAlikeUnitsInTwoTransactionsAreNotATransfer() {
+    LocalDate may8 = LocalDate.of(2021, 5, 8);
+    CryptoMovement in = mv("BSC main", CryptoMovement.Kind.DEPOSIT, may8, "BNB", "2.033434764568922560");
+    in.setChainTx("0x8618");
+    in.setCounterparty(EXCHANGE);
+    CryptoMovement presale = mv("BSC wallet 2", CryptoMovement.Kind.WITHDRAWAL, may8, "BNB", "2");
+    presale.setChainTx("0x3101");
+    presale.setCounterparty(PAIR);
+    // an exchange's withdrawal (no chain transaction) still pairs by its units
+    CryptoMovement fromExchange = mv("BINANCE", CryptoMovement.Kind.WITHDRAWAL, may8, "BNB", "1.5");
+    CryptoMovement arrived = mv("BSC main", CryptoMovement.Kind.DEPOSIT, may8, "BNB", "1.4995");
+    arrived.setChainTx("0x9999");
+    List<CryptoMovement> m = List.of(fromExchange, in, presale, arrived);
+    Map<CryptoMovement, CryptoMovement> t = CryptoPortfolio.transfers(m);
+    assertNull(t.get(in), "a third party's BNB is not the other wallet's presale payment");
+    assertTrue(t.get(arrived) == fromExchange);
+    Map<String, NavigableMap<LocalDate, BigDecimal>> prices = Map.of("BNB", new TreeMap<>(Map.of(may8, new BigDecimal("500"))));
+    Map<String, CryptoPortfolio.Account> accounts = new java.util.HashMap<>();
+    CryptoPortfolio.accounts(m, prices, may8).forEach(a -> accounts.put(a.source(), a));
+    // main: 2.033 BNB at 500 from outside, wallet 2: 2 BNB at 500 to outside
+    assertEquals(0, new BigDecimal("1016.72").compareTo(accounts.get("BSC main").inOutside()), accounts.toString());
+    assertEquals(0, new BigDecimal("1000.00").compareTo(accounts.get("BSC wallet 2").outOutside()), accounts.toString());
+    assertEquals(0, accounts.get("BSC wallet 2").outToOwn().signum());
+  }
+
   @Test
   void aSwapInTheWalletRealisesItsGainAndCarriesTheValue() {
     CryptoWallet w = new CryptoWallet();
