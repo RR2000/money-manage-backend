@@ -102,6 +102,8 @@ public final class TokenPerformance {
       BigDecimal quoteEur = BigDecimal.ZERO;
       boolean quoteKnown = true;
       boolean hasQuote = false;
+      // one quote given for another (BUSD for BNB through a router): a swap, not money from or to outside
+      boolean quoteSwap = quoteSwap(legs, quotes);
       for (CryptoWalletTransfer t : legs) {
         if (t.getRaw() == null || t.getRaw().signum() == 0) {
           continue;
@@ -122,7 +124,7 @@ public final class TokenPerformance {
         boolean in = CryptoWalletTransfer.IN.equals(t.getDirection());
         quoteEur = in ? quoteEur.add(eur) : quoteEur.subtract(eur);
         // money from or to outside the wallets: a quote moved alone, with an address that is not one of them
-        if (legsOnlyQuotes(legs, quotes) && t.getCounterparty() != null && !own.contains(t.getCounterparty())
+        if (!quoteSwap && legsOnlyQuotes(legs, quotes) && t.getCounterparty() != null && !own.contains(t.getCounterparty())
             && !positions.contains(t.getCounterparty().toLowerCase(java.util.Locale.ROOT))) {
           if (in) {
             deposits++;
@@ -235,6 +237,23 @@ public final class TokenPerformance {
     }
     rows.sort(Comparator.comparing(Row::realisedEur).reversed().thenComparing(Row::symbol));
     return new Result(r.flows(), total, r.realisedBnb(), r.heldValueEur(), rows);
+  }
+
+  /** only quotes moved, one in and another out: one quote swapped for another */
+  static boolean quoteSwap(List<CryptoWalletTransfer> legs, Map<String, String> quotes) {
+    if (!legsOnlyQuotes(legs, quotes)) {
+      return false;
+    }
+    Set<String> in = new java.util.HashSet<>();
+    Set<String> out = new java.util.HashSet<>();
+    for (CryptoWalletTransfer t : legs) {
+      if (t.getRaw() == null || t.getRaw().signum() == 0) {
+        continue;
+      }
+      String q = t.getContract() == null ? "BNB" : quotes.get(t.getContract());
+      (CryptoWalletTransfer.IN.equals(t.getDirection()) ? in : out).add(q);
+    }
+    return !in.isEmpty() && !out.isEmpty() && !in.equals(out);
   }
 
   private static boolean legsOnlyQuotes(List<CryptoWalletTransfer> legs, Map<String, String> quotes) {
