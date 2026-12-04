@@ -44,9 +44,16 @@ public class InstrumentsController {
     return instruments.setSymbol(isin, request == null ? "" : request.symbol());
   }
 
-  /** CSV of prices, "date,price" per line. */
+  /**
+   * CSV of prices, "date,price" per line: {@code imported}, how many were saved. With {@code dryRun=true} nothing is
+   * saved: what would be ({@link Instruments.PricesPreview}).
+   */
   @PostMapping(path = "/{isin}/prices", consumes = "text/csv")
-  public Map<String, Integer> importPrices(@PathVariable String isin, @RequestBody String csv) {
+  public Object importPrices(@PathVariable String isin, @RequestBody String csv,
+                             @RequestParam(defaultValue = "false") boolean dryRun) {
+    if (dryRun) {
+      return instruments.previewCsv(isin, csv);
+    }
     return Map.of("imported", instruments.importCsv(isin, csv));
   }
 }

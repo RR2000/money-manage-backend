@@ -11,6 +11,14 @@ import java.util.Map;
 public interface BankTransactionMapper {
   BankTransactionMapper INSTANCE = new BankTransactionMapperImpl(); // Singleton instance
 
+  /** the columns of a Unicredit export (a CSV with ";") */
+  /** the account of every movement of a Unicredit export */
+  String UNICREDIT_ACCOUNT = "Unicredit";
+  String UNICREDIT_DATE = "Data Registrazione";
+  String UNICREDIT_DESCRIPTION = "Descrizione";
+  String UNICREDIT_AMOUNT = "Importo (EUR)";
+  java.util.List<String> UNICREDIT_COLUMNS = java.util.List.of(UNICREDIT_DATE, UNICREDIT_DESCRIPTION, UNICREDIT_AMOUNT);
+
   BankTransactionDto toDto(BankTransaction entity);
 
   BankTransaction toEntity(BankTransactionDto entity);
@@ -24,10 +32,10 @@ public interface BankTransactionMapper {
       return null;
     }
     BankTransactionDto dto = new BankTransactionDto();
-    dto.setAccount("Unicredit");
-    dto.setDatetime(Timestamp.valueOf((String) rowData.get("Data Registrazione")));
-    dto.setDescription((String) rowData.get("Descrizione"));
-    dto.setAmount(new BigDecimal((String) rowData.get("Importo (EUR)")));
+    dto.setAccount(UNICREDIT_ACCOUNT);
+    dto.setDatetime(Timestamp.valueOf((String) rowData.get(UNICREDIT_DATE)));
+    dto.setDescription((String) rowData.get(UNICREDIT_DESCRIPTION));
+    dto.setAmount(new BigDecimal((String) rowData.get(UNICREDIT_AMOUNT)));
     dto.setFee(BigDecimal.ZERO);
     dto.setCurrency("EUR");
     return dto;

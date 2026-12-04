@@ -129,10 +129,18 @@ public final class PayslipPdf {
   private PayslipPdf() {
   }
 
+  /** the markers of the layout: the title of the payslip and the head of its lines */
+  public static final String TITLE = "LIBRO UNICO DEL LAVORO";
+  public static final String LINES = "VOCI RETRIBUTIVE";
+
   /** whether the text of a PDF is a payslip of this layout */
   public static boolean is(IntesaPdf.Pages pages) {
-    String all = String.join(" ", pages.items().stream().map(IntesaPdf.Item::text).toList());
-    return all.contains("LIBRO UNICO DEL LAVORO") && all.contains("VOCI RETRIBUTIVE");
+    return is(String.join(" ", pages.items().stream().map(IntesaPdf.Item::text).toList()));
+  }
+
+  /** whether a text (the pieces or the plain text of the pages) has the markers of a payslip of this layout */
+  public static boolean is(String text) {
+    return text != null && text.contains(TITLE) && text.contains(LINES);
   }
 
   public static Slip read(byte[] pdf) throws IOException {
@@ -169,7 +177,7 @@ public final class PayslipPdf {
       if (pay.find() && payDay == null) {
         payDay = LocalDate.parse(pay.group(1), DAY);
       }
-      if (text.contains("LIBRO UNICO DEL LAVORO")) {
+      if (text.contains(TITLE)) {
         // a page more: its lines go on in the section where the page before stopped
         employerNext = employer == null;
         resume = section != null ? section : resume;
@@ -205,7 +213,7 @@ public final class PayslipPdf {
         section = resume;
         continue;
       }
-      if (text.contains("VOCI RETRIBUTIVE")) {
+      if (text.contains(LINES)) {
         section = Section.PAY;
         continue;
       }

@@ -71,7 +71,9 @@ public class ApiTokenFilter extends OncePerRequestFilter {
       "/api/money-accounts/movements",
       "/api/money-accounts/*/movements",
       // an estimate of what is in the body, nothing saved
-      "/api/realestate/estimate");
+      "/api/realestate/estimate",
+      // what the files sent are, nothing saved
+      "/api/imports/detect");
 
   private static final AntPathMatcher PATHS = new AntPathMatcher();
   private static final JsonMapper JSON = JsonMapper.builder().build();

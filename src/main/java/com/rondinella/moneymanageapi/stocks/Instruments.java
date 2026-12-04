@@ -3,6 +3,8 @@ package com.rondinella.moneymanageapi.stocks;
 import com.rondinella.moneymanageapi.brokertransactions.BrokerTransaction;
 import com.rondinella.moneymanageapi.brokertransactions.BrokerTransactionRepository;
 import com.rondinella.moneymanageapi.common.ApiError;
+import com.rondinella.moneymanageapi.imports.ImportKind;
+import com.rondinella.moneymanageapi.imports.ImportLog;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -62,12 +64,15 @@ public class Instruments {
   private final StockPrices prices;
   private final AlphaVantage alphaVantage;
   private final TransactionTemplate transaction;
+  private final ImportLog log;
   private final Clock clock = Clock.systemUTC();
   /** previews by symbol, so that saving the symbol right after does not ask Alpha Vantage again */
   private final Map<String, Fetched> previews = new ConcurrentHashMap<>();
 
   public Instruments(BrokerTransactionRepository transactions, InstrumentRepository instruments, StockRepository stocks,
-                     StockPrices prices, AlphaVantage alphaVantage, PlatformTransactionManager transactionManager) {
+                     StockPrices prices, AlphaVantage alphaVantage, PlatformTransactionManager transactionManager,
+                     ImportLog log) {
+    this.log = log;
     this.transactions = transactions;
     this.instruments = instruments;
     this.stocks = stocks;
@@ -148,10 +153,43 @@ public class Instruments {
   /**
    * Prices from a CSV: one line per date, "date,price" or "date;price" (dates 2024-01-31, 31/01/2024, 31-01-2024 or
    * 31.01.2024; decimals with a dot, or a comma with ";"), a header line allowed. They count as prices in
-   * {@link SymbolResolver#INVESTMENT_CURRENCY} and replace imported prices of the same dates.
+   * {@link SymbolResolver#INVESTMENT_CURRENCY} and replace the imported prices from the first to the last date.
    */
   public int importCsv(String isin, String csv) {
     requireOwn(isin);
+    TreeMap<LocalDate, BigDecimal> byDate = readCsv(csv);
+    Currency eur = SymbolResolver.INVESTMENT_CURRENCY;
+    int replaced = transaction.execute(status -> {
+      int deleted = stocks.deleteBetween(isin, StockPrices.CSV, Timestamp.valueOf(byDate.firstKey().atStartOfDay()),
+          Timestamp.valueOf(byDate.lastKey().atStartOfDay()));
+      List<Stock> rows = new ArrayList<>();
+      byDate.forEach((d, p) -> rows.add(new Stock(StockPrices.CSV, isin, Timestamp.valueOf(d.atStartOfDay()),
+          p, p, p, p, eur, null)));
+      stocks.saveAll(rows);
+      return deleted;
+    });
+    log.record(ImportKind.PRICES.name(), null, null, byDate.size(), replaced, null, true,
+        "isin " + isin + ", replaced " + replaced);
+    return byDate.size();
+  }
+
+  /**
+   * What {@link #importCsv} would write, nothing written: the prices read ({@code rows}), their first and last date,
+   * and how many imported prices are there in that span ({@code replaced}: the import replaces them).
+   */
+  public record PricesPreview(boolean dryRun, int rows, LocalDate from, LocalDate to, long replaced) {
+  }
+
+  public PricesPreview previewCsv(String isin, String csv) {
+    requireOwn(isin);
+    TreeMap<LocalDate, BigDecimal> byDate = readCsv(csv);
+    long replaced = stocks.countByIsinAndSymbolAndDatetimeBetween(isin, StockPrices.CSV,
+        Timestamp.valueOf(byDate.firstKey().atStartOfDay()), Timestamp.valueOf(byDate.lastKey().atStartOfDay()));
+    return new PricesPreview(true, byDate.size(), byDate.firstKey(), byDate.lastKey(), replaced);
+  }
+
+  /** the prices of the CSV by date; 400 CSV_EMPTY, CSV_TOO_MANY_LINES, CSV_LINE_INVALID, CSV_NO_PRICES */
+  private static TreeMap<LocalDate, BigDecimal> readCsv(String csv) {
     if (csv == null || csv.isBlank()) {
       throw new ApiError(HttpStatus.BAD_REQUEST, "CSV_EMPTY", "The file is empty");
     }
@@ -162,35 +200,37 @@ public class Instruments {
     }
     TreeMap<LocalDate, BigDecimal> byDate = new TreeMap<>();
     for (int i = 0; i < lines.length; i++) {
-      String line = lines[i].trim().replace("\"", "");
-      if (line.isEmpty()) {
+      if (lines[i].trim().replace("\"", "").isEmpty()) {
         continue;
       }
-      String[] cells = line.contains(";") ? line.split(";") : line.split(",");
-      LocalDate date = cells.length >= 2 ? date(cells[0].trim()) : null;
-      BigDecimal price = cells.length >= 2 ? price(cells[1].trim()) : null;
-      if (date == null || price == null || price.signum() <= 0) {
+      Map.Entry<LocalDate, BigDecimal> price = priceLine(lines[i]);
+      if (price == null) {
         if (i == 0) {
           continue; // header
         }
         throw new ApiError(HttpStatus.BAD_REQUEST, "CSV_LINE_INVALID",
             "Line " + (i + 1) + " is not valid: a date and a price are needed (e.g. 2024-01-31,80.5)", Map.of("line", i + 1));
       }
-      byDate.put(date, price);
+      byDate.put(price.getKey(), price.getValue());
     }
     if (byDate.isEmpty()) {
       throw new ApiError(HttpStatus.BAD_REQUEST, "CSV_NO_PRICES", "No prices in the file");
     }
-    Currency eur = SymbolResolver.INVESTMENT_CURRENCY;
-    transaction.executeWithoutResult(status -> {
-      stocks.deleteBetween(isin, StockPrices.CSV, Timestamp.valueOf(byDate.firstKey().atStartOfDay()),
-          Timestamp.valueOf(byDate.lastKey().atStartOfDay()));
-      List<Stock> rows = new ArrayList<>();
-      byDate.forEach((d, p) -> rows.add(new Stock(StockPrices.CSV, isin, Timestamp.valueOf(d.atStartOfDay()),
-          p, p, p, p, eur, null)));
-      stocks.saveAll(rows);
-    });
-    return byDate.size();
+    return byDate;
+  }
+
+  /** the cells of a line of a prices CSV: split by ";" when it has one, else by "," */
+  public static String[] priceCells(String line) {
+    String l = line.trim().replace("\"", "");
+    return l.contains(";") ? l.split(";") : l.split(",");
+  }
+
+  /** a line of a prices CSV: its date and its price (above zero); null when it is not one (e.g. the header) */
+  public static Map.Entry<LocalDate, BigDecimal> priceLine(String line) {
+    String[] cells = priceCells(line);
+    LocalDate date = cells.length >= 2 ? date(cells[0].trim()) : null;
+    BigDecimal price = cells.length >= 2 ? price(cells[1].trim()) : null;
+    return date == null || price == null || price.signum() <= 0 ? null : Map.entry(date, price);
   }
 
   private Fetched fetch(String symbol) {

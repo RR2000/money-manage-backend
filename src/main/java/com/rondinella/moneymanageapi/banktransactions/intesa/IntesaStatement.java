@@ -118,7 +118,30 @@ public final class IntesaStatement {
       "^(MITT\\.:|BENEF\\.:|PRESSO|A FAVORE DI|DISPOSTO DA|ORDINANTE|EFFETTUATO PRESSO|NOME:)", Pattern.CASE_INSENSITIVE);
   private static final DateTimeFormatter DMY = DateTimeFormatter.ofPattern("dd.MM.uuuu");
 
+  /** the line of the opening balance of a section */
+  public static final String OPENING_LABEL = "Saldo iniziale al";
+  /** the title of a section, when it is text */
+  public static final String TITLE_LABEL = "Dettaglio movimenti del";
+  /** the head of the movements' columns */
+  public static final String COLUMNS_LABEL = "Data Operazione";
+
   private IntesaStatement() {
+  }
+
+  /**
+   * Whether the text of some pages (decoded, see {@link IntesaCodes#decodeText}) is the part of a statement this
+   * reading needs: a line that starts with {@link #OPENING_LABEL}, and a section title or the head of the columns
+   * (the titles are images in some statements).
+   */
+  public static boolean isStatement(String text) {
+    boolean opening = false;
+    boolean section = false;
+    for (String line : text.split("\\R")) {
+      String l = line.strip();
+      opening |= starts(l, OPENING_LABEL);
+      section |= starts(l, TITLE_LABEL) || starts(l, COLUMNS_LABEL);
+    }
+    return opening && section;
   }
 
   /** a line of a page: its pieces from left to right */
@@ -189,7 +212,7 @@ public final class IntesaStatement {
 
   public static Statement parse(IntesaPdf.Pages pages) {
     List<Line> lines = lines(pages.items());
-    boolean titled = lines.stream().anyMatch(l -> starts(l.text(), "Dettaglio movimenti del"));
+    boolean titled = lines.stream().anyMatch(l -> starts(l.text(), TITLE_LABEL));
     Map<Part, Builder> built = new EnumMap<>(Part.class);
     Builder current = null;
     for (Line line : lines) {
@@ -206,7 +229,7 @@ public final class IntesaStatement {
         }
         continue;
       }
-      if (!titled && starts(text, "Saldo iniziale al") && (current == null || current.state != State.OPENING)) {
+      if (!titled && starts(text, OPENING_LABEL) && (current == null || current.state != State.OPENING)) {
         if (current != null) {
           current.close();
         }
@@ -233,7 +256,7 @@ public final class IntesaStatement {
   private static void read(Builder b, Line line, String text) {
     switch (b.state) {
       case OPENING -> {
-        if (starts(text, "Saldo iniziale al")) {
+        if (starts(text, OPENING_LABEL)) {
           b.openingDay = dayIn(text);
           b.opening = balance(line);
           b.state = State.MOVEMENTS;
