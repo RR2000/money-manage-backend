@@ -80,4 +80,52 @@ class HypeImportTests {
     assertEquals("UNREADABLE", bad.get("files").get(0).get("error").asString());
     assertTrue(bad.get("account").isNull());
   }
+
+  /**
+   * The list of movements from the opening of the account after its yearly statement: the rows the statement has are
+   * found (one with another booking day and text), the earlier ones are added, the one in the statement's period it
+   * does not have is never added, and the earlier rows make the balance the statement opens with.
+   */
+  @Test
+  void aListOfMovementsAddsOnlyWhatTheStatementsDoNotHave() throws Exception {
+    String auth = register();
+    byte[] yearly = com.rondinella.moneymanageapi.banktransactions.hype.HypeStatementTests.pdf(
+        List.of(com.rondinella.moneymanageapi.banktransactions.hype.HypeStatementTests.PAGE_1,
+            com.rondinella.moneymanageapi.banktransactions.hype.HypeStatementTests.PAGE_2));
+    byte[] list = com.rondinella.moneymanageapi.banktransactions.hype.HypeStatementTests.pdf(
+        List.of(com.rondinella.moneymanageapi.banktransactions.hype.HypeStatementTests.LIST_1,
+            com.rondinella.moneymanageapi.banktransactions.hype.HypeStatementTests.LIST_2));
+    assertEquals(3, send(auth, yearly, "newAccount", "Hype lista", false).get("account").get("added").asInt());
+
+    JsonNode dry = send(auth, list, "account", "Hype lista", true);
+    JsonNode file = dry.get("files").get(0);
+    assertEquals("MOVEMENTS", file.get("format").asString());
+    assertTrue(file.get("ok").asBoolean());
+    assertEquals(6, file.get("movements").asInt());
+    JsonNode account = dry.get("account");
+    assertEquals(3, account.get("matched").asInt(), account.toString());
+    assertEquals(2, account.get("fresh").asInt(), "the 2019 rows");
+    assertEquals(1, account.get("ambiguous").asInt(), "in the statement's period and not in it: never added");
+    assertEquals("Bonifico in uscita", account.get("ambiguousRows").get(0).get("description").asString());
+    JsonNode opening = dry.get("opening");
+    assertEquals("2020-01-02", opening.get("accountFirst").asString());
+    assertEquals(0, new java.math.BigDecimal("100.00").compareTo(opening.get("accountOpening").decimalValue()));
+    assertEquals(0, new java.math.BigDecimal("100.00").compareTo(opening.get("fromFiles").decimalValue()));
+    assertTrue(opening.get("matches").asBoolean());
+
+    assertEquals(2, send(auth, list, "account", "Hype lista", false).get("account").get("added").asInt());
+    JsonNode again = send(auth, list, "account", "Hype lista", false);
+    assertEquals(5, again.get("account").get("matched").asInt());
+    assertEquals(0, again.get("account").get("added").asInt());
+    assertEquals(1, again.get("account").get("ambiguous").asInt());
+
+    // the list and a yearly statement of its period sent together: the movements are taken once
+    JsonNode both = JSON.readTree(mvc.perform(multipart("/api/imports/hype/statements")
+            .file(new MockMultipartFile("files", "list.pdf", "application/pdf", list))
+            .file(new MockMultipartFile("files", "yearly.pdf", "application/pdf", yearly))
+            .param("account", "Hype lista").param("dryRun", "true").header("Authorization", auth))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+    assertEquals(1, both.get("filesOk").asInt());
+    assertEquals("OVERLAPS", both.get("files").get(1).get("error").asString());
+  }
 }

@@ -108,6 +108,17 @@ public class RevolutMergeImport {
    */
   @Transactional
   public Result merge(Target target, List<RevolutMerge.Row> rows, String product, boolean dryRun) {
+    return merge(target, rows, product, dryRun, r -> true);
+  }
+
+  /**
+   * The same; a missing row that {@code mayAdd} refuses is left out for a look by hand (ambiguous) instead of added:
+   * e.g. a row in a period the account already has from a complete statement, which can only be one of its movements
+   * with another day or text.
+   */
+  @Transactional
+  public Result merge(Target target, List<RevolutMerge.Row> rows, String product, boolean dryRun,
+                      java.util.function.Predicate<RevolutMerge.Row> mayAdd) {
     String account = target.account();
     boolean creating = target.creating();
     // the products of the file (sections of a statement), and the one merged: the one asked, else the current account
@@ -123,7 +134,13 @@ public class RevolutMergeImport {
         .map(t -> new RevolutMerge.Existing(t.getId(), t.getDatetime().toLocalDateTime(), t.getDescription(),
             t.getAmount(), t.getCurrency()))
         .toList();
-    RevolutMerge.Plan plan = RevolutMerge.plan(rows, existing, wanted);
+    RevolutMerge.Plan found = RevolutMerge.plan(rows, existing, wanted);
+    List<RevolutMerge.Row> ambiguousToo = new ArrayList<>(found.ambiguous());
+    List<RevolutMerge.Row> mayBeAdded = new ArrayList<>();
+    for (RevolutMerge.Row r : found.fresh()) {
+      (mayAdd.test(r) ? mayBeAdded : ambiguousToo).add(r);
+    }
+    RevolutMerge.Plan plan = new RevolutMerge.Plan(mayBeAdded, found.matched(), ambiguousToo, found.skipped());
 
     List<RevolutMerge.Row> fresh = plan.fresh().stream().sorted(Comparator.comparing(RevolutMerge::dayOf)).toList();
     BigDecimal in = BigDecimal.ZERO;
