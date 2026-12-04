@@ -73,6 +73,8 @@ public class SecurityConfig {
             .requestMatchers(HttpMethod.POST, "/api/demo").permitAll()
             // the bank sends the browser back without a login: the one-time state says whose it is
             .requestMatchers(HttpMethod.GET, "/api/banking/callback").permitAll()
+            // the mail Worker: no login, its HMAC signature is checked by the endpoint (404 while the feature is off)
+            .requestMatchers(HttpMethod.POST, "/api/inbound-mail").permitAll()
             .requestMatchers("/v3/api-docs/**", "/swagger-ui/**", "/swagger-ui.html").permitAll()
             .requestMatchers("/actuator/health/**").permitAll()
             .requestMatchers("/error").permitAll()
