@@ -24,6 +24,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -92,8 +93,14 @@ public class Portfolio {
   public record Allocation(List<Slice> slices, BigDecimal assignedPercent, BigDecimal unassignedPercent) {
   }
 
-  /** The end of a month (or today): worth, money put in (purchases minus sales) and worth by ISIN. */
-  public record Point(LocalDate date, BigDecimal value, BigDecimal invested, Map<String, BigDecimal> byIsin) {
+  /**
+   * The end of a month (or today): worth, money put in (purchases minus sales) and worth by ISIN.
+   * {@code investedWithInflation}: the money put in, each euro grown with the Italian prices from the month it went in
+   * to the month of the point (see Inflation): what the portfolio has to be worth that day just to keep its purchasing
+   * power. Equal to {@code invested} without inflation data.
+   */
+  public record Point(LocalDate date, BigDecimal value, BigDecimal invested, Map<String, BigDecimal> byIsin,
+                      BigDecimal investedWithInflation) {
   }
 
   /** Positions left out of the total: how many, their currencies and how many have no price. */
@@ -429,8 +436,30 @@ public class Portfolio {
       priceByDay.put(isin, byDay);
     }
 
+    // the money put in, by the day it went in (all the ISINs), to grow it with the prices in one walk forward:
+    // a euro of month i is worth factor(i, today) / factor(t, today) euro of month t
+    NavigableMap<LocalDate, BigDecimal> moneyIn = new TreeMap<>();
+    for (Book book : books.values()) {
+      BigDecimal before = BigDecimal.ZERO;
+      for (Map.Entry<LocalDate, BigDecimal> e : book.netInByDay.entrySet()) {
+        moneyIn.merge(e.getKey(), e.getValue().subtract(before), BigDecimal::add);
+        before = e.getValue();
+      }
+    }
+    java.time.YearMonth thisMonth = java.time.YearMonth.from(today);
+    Iterator<Map.Entry<LocalDate, BigDecimal>> inflows = moneyIn.entrySet().iterator();
+    Map.Entry<LocalDate, BigDecimal> nextIn = inflows.hasNext() ? inflows.next() : null;
+    double inTodayEuro = 0;
+
     NavigableMap<LocalDate, Double> valuations = new TreeMap<>();
     for (LocalDate day : NetWorth.days(since, today)) {
+      while (nextIn != null && !nextIn.getKey().isAfter(day)) {
+        inTodayEuro += nextIn.getValue().doubleValue()
+            * inflation.factor(java.time.YearMonth.from(nextIn.getKey()), thisMonth);
+        nextIn = inflows.hasNext() ? inflows.next() : null;
+      }
+      BigDecimal withInflation = money(BigDecimal.valueOf(
+          inTodayEuro / inflation.factor(java.time.YearMonth.from(day), thisMonth)));
       BigDecimal worth = BigDecimal.ZERO;
       BigDecimal netIn = BigDecimal.ZERO;
       Map<String, BigDecimal> byIsin = new LinkedHashMap<>();
@@ -450,7 +479,7 @@ public class Portfolio {
         byIsin.put(entry.getKey(), v);
         worth = worth.add(v);
       }
-      history.add(new Point(day, worth, money(netIn), byIsin));
+      history.add(new Point(day, worth, money(netIn), byIsin, withInflation));
       valuations.put(day, worth.doubleValue());
     }
 

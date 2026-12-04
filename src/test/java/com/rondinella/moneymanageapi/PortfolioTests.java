@@ -203,6 +203,12 @@ class PortfolioTests {
     same("2100.00", last.get("value"));
     same("1556.00", last.get("invested"));
     same("2100.00", last.get("byIsin").get(etf));
+    // the money put in grown with the prices: on the day of the first purchase it is that purchase, whatever the
+    // inflation data (other tests may have loaded some); then on every point
+    same("1002.00", history.get(0).get("investedWithInflation"));
+    for (JsonNode point : history) {
+      assertTrue(point.get("investedWithInflation").isNumber(), "on every point");
+    }
     assertNull(last.get("byIsin").get(usd.get("isin").asString()), "not in euro: not in the history");
   }
 

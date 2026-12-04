@@ -152,7 +152,8 @@ class ProjectionTests {
   }
 
   private static Portfolio.Point point(String day, String value, String invested) {
-    return new Portfolio.Point(LocalDate.parse(day), new BigDecimal(value), new BigDecimal(invested), Map.of());
+    return new Portfolio.Point(LocalDate.parse(day), new BigDecimal(value), new BigDecimal(invested), Map.of(),
+        new BigDecimal(invested));
   }
 
   private static PlanVersion version(LocalDate savedOn) {

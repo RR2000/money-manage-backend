@@ -1,8 +1,12 @@
 package com.rondinella.moneymanageapi;
 
+import com.rondinella.moneymanageapi.banktransactions.AccountPages;
 import com.rondinella.moneymanageapi.inflation.Inflation;
+import com.rondinella.moneymanageapi.stocks.AlphaVantage;
+import com.rondinella.moneymanageapi.stocks.YahooPrices;
 import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -11,6 +15,7 @@ import org.springframework.http.MediaType;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -20,12 +25,16 @@ import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+import java.time.LocalDate;
 import java.time.YearMonth;
+import java.time.format.DateTimeFormatter;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
@@ -48,6 +57,17 @@ class InflationTests {
   Inflation inflation;
   @Autowired
   JdbcTemplate jdbc;
+  /** no market in the tests: the prices come from a CSV */
+  @MockitoBean
+  AlphaVantage alphaVantage;
+  @MockitoBean
+  YahooPrices yahoo;
+
+  @BeforeEach
+  void noMarket() throws IOException {
+    when(alphaVantage.enabled()).thenReturn(false);
+    when(yahoo.weekly(anyString())).thenThrow(new IOException("no market in the tests"));
+  }
 
   @DynamicPropertySource
   static void properties(DynamicPropertyRegistry registry) {
@@ -133,6 +153,46 @@ class InflationTests {
     assertEquals("2026-10", after.get("lastMonth").asString());
     STATUS.set(200);
     inflation.refresh();
+  }
+
+  @Test
+  void theMoneyPutInGrowsWithThePricesFromTheMonthItWentIn() throws Exception {
+    STATUS.set(200);
+    inflation.refresh();
+    String auth = auth();
+    LocalDate today = LocalDate.now(AccountPages.ZONE);
+    LocalDate first = today.minusDays(400);
+    LocalDate second = today.minusDays(100);
+    DateTimeFormatter degiro = DateTimeFormatter.ofPattern("dd-MM-yyyy");
+    String isin = "IE" + UUID.randomUUID().toString().replace("-", "").substring(0, 10).toUpperCase();
+    String csv = "Data,Ora,Prodotto,ISIN,Quantità,Quotazione,,Commissioni di\n"
+        + first.format(degiro) + ",10:00,ETF INFLAZIONE," + isin + ",10,100,EUR,0\n"
+        + second.format(degiro) + ",10:00,ETF INFLAZIONE," + isin + ",10,120,EUR,0\n";
+    mvc.perform(post("/api/brokers/transactions/upload").header("Authorization", auth)
+            .contentType("text/csv;charset=UTF-8").content(csv.getBytes(StandardCharsets.UTF_8)))
+        .andExpect(status().isCreated());
+    mvc.perform(post("/api/instruments/{isin}/prices", isin).header("Authorization", auth).contentType("text/csv")
+        .content("date,price\n" + first + ",100\n" + today.minusDays(2) + ",130\n")).andExpect(status().isOk());
+    JsonNode history = JSON.readTree(mvc.perform(get("/api/investments").header("Authorization", auth))
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("history");
+
+    YearMonth now = YearMonth.from(today);
+    // the day of the first purchase: nothing to grow yet
+    assertEquals(0, new BigDecimal("1000.00").compareTo(history.get(0).get("investedWithInflation").decimalValue()));
+    // today: each purchase grown from its month to this one, 2% a year
+    JsonNode last = history.get(history.size() - 1);
+    double expected = 1000 * inflation.factor(YearMonth.from(first), now) + 1200 * inflation.factor(YearMonth.from(second), now);
+    assertEquals(expected, last.get("investedWithInflation").asDouble(), 0.005);
+    assertTrue(expected > 2200 + 20, "a year and more at 2% on the first euro: " + expected);
+    assertEquals(0, new BigDecimal("2200.00").compareTo(last.get("invested").decimalValue()));
+    // a month in between, before the second purchase: the first one grown to that month
+    for (JsonNode point : history) {
+      LocalDate day = LocalDate.parse(point.get("date").asString());
+      if (day.isBefore(second)) {
+        assertEquals(1000 * inflation.factor(YearMonth.from(first), YearMonth.from(day)),
+            point.get("investedWithInflation").asDouble(), 0.005, point.toString());
+      }
+    }
   }
 
   private JsonNode info() throws Exception {
