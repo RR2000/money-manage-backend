@@ -117,16 +117,45 @@ public final class CryptoPortfolio {
   /** the same walk on movements already paired ({@code transfers}) and put in order ({@code order}) */
   private static State walk(Pricer pricer, Map<CryptoMovement, CryptoMovement> transfers, List<CryptoMovement> order,
                             LocalDate day) {
-    Map<String, BigDecimal> units = new TreeMap<>();
-    Map<String, BigDecimal> cost = new TreeMap<>();
-    BigDecimal realised = BigDecimal.ZERO;
-    BigDecimal income = BigDecimal.ZERO;
-    Map<CryptoMovement, BigDecimal> withdrawnCost = new java.util.IdentityHashMap<>();
-    List<Sale> sales = new ArrayList<>();
-    for (CryptoMovement m : order) {
-      if (m.getDay().isAfter(day)) {
-        break;
+    return new Walker(pricer, transfers, order).advance(day);
+  }
+
+  /**
+   * The walk, one movement after the other in {@code order}, that can go on to a later day: up to a day it takes the
+   * movements before the first one dated after that day, so up to a later day it takes the same ones and then more. Going
+   * on from where it stopped is the same as walking again from the start.
+   */
+  private static final class Walker {
+    private final Pricer pricer;
+    private final Map<CryptoMovement, CryptoMovement> transfers;
+    private final List<CryptoMovement> order;
+    private final Map<String, BigDecimal> units = new TreeMap<>();
+    private final Map<String, BigDecimal> cost = new TreeMap<>();
+    private final Map<CryptoMovement, BigDecimal> withdrawnCost = new java.util.IdentityHashMap<>();
+    private final List<Sale> sales = new ArrayList<>();
+    private BigDecimal realised = BigDecimal.ZERO;
+    private BigDecimal income = BigDecimal.ZERO;
+    private int next;
+
+    Walker(Pricer pricer, Map<CryptoMovement, CryptoMovement> transfers, List<CryptoMovement> order) {
+      this.pricer = pricer;
+      this.transfers = transfers;
+      this.order = order;
+    }
+
+    /**
+     * on to {@code day} (not before the day of the last call); the state shares its maps with the walker: read it before
+     * going on
+     */
+    State advance(LocalDate day) {
+      while (next < order.size() && !order.get(next).getDay().isAfter(day)) {
+        step(order.get(next));
+        next++;
       }
+      return new State(units, cost, realised, income, sales);
+    }
+
+    private void step(CryptoMovement m) {
       String k = m.getSource() + "|" + m.getAsset();
       BigDecimal u = units.getOrDefault(k, BigDecimal.ZERO);
       BigDecimal c = cost.getOrDefault(k, BigDecimal.ZERO);
@@ -142,7 +171,7 @@ public final class CryptoPortfolio {
         }
         units.put(k, u.add(m.getUnits()));
         cost.put(k, c.add(value).add(nz(m.getFee())));
-        continue;
+        return;
       }
       BigDecimal share = u.signum() <= 0 ? BigDecimal.ONE : m.getUnits().divide(u, 12, RoundingMode.HALF_UP).min(BigDecimal.ONE);
       BigDecimal out = kind == CryptoMovement.Kind.SELL && m.getPurchaseValue() != null ? m.getPurchaseValue()
@@ -161,7 +190,6 @@ public final class CryptoPortfolio {
         withdrawnCost.put(m, out);
       }
     }
-    return new State(units, cost, realised, income, sales);
   }
 
   /**
@@ -484,12 +512,16 @@ public final class CryptoPortfolio {
   /**
    * The value of many days of the same movements, as {@link #valueOn} gives it: the prices, the transfers between the
    * user's accounts and the order of the walk do not depend on the day, so they are made once, not once a day (the
-   * pairing compares every deposit with every withdrawal). The movements must not change while it is used.
+   * pairing compares every deposit with every withdrawal). The days asked in order (oldest first) are one walk that goes
+   * on ({@link Walker}); a day before the last one asked starts it again. The movements must not change while it is
+   * used. Not for several threads.
    */
   public static final class Valuer {
     private final Pricer pricer;
     private final Map<CryptoMovement, CryptoMovement> transfers;
     private final List<CryptoMovement> order;
+    private Walker walker;
+    private LocalDate last;
 
     public Valuer(List<CryptoMovement> movements, Map<String, NavigableMap<LocalDate, BigDecimal>> prices) {
       this.pricer = new Pricer(movements, prices);
@@ -498,7 +530,11 @@ public final class CryptoPortfolio {
     }
 
     public BigDecimal valueOn(LocalDate day) {
-      return sum(holdings(walk(pricer, transfers, order, day), pricer, day));
+      if (walker == null || day.isBefore(last)) {
+        walker = new Walker(pricer, transfers, order);
+      }
+      last = day;
+      return sum(holdings(walker.advance(day), pricer, day));
     }
   }
 
