@@ -26,6 +26,7 @@ import java.time.LocalDate;
 import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -57,11 +58,14 @@ public class NetWorth {
   /**
    * The parts of the net worth on one day; debts are negative; {@code pension}: the pension funds (owned, but locked
    * until their access age: FIRE does not count them before). {@code realTotal}: the total in euro of today (the real
-   * Italian inflation from that month to the newest one, see Inflation).
+   * Italian inflation from that month to the newest one, see Inflation), {@code realFactor} what turns an amount of
+   * that day into euro of today. Two parts of the parts, for the chart of the composition: {@code savings}, in
+   * {@code cash}, the balances of the rebuilt savings accounts (a deposit the bank does not share, see
+   * DerivedAccounts); {@code credits}, in {@code otherAssets}, the money lent that comes back (RECEIVABLE).
    */
   public record Point(LocalDate date, BigDecimal cash, BigDecimal investments, BigDecimal realEstate,
                       BigDecimal otherAssets, BigDecimal pension, BigDecimal crypto, BigDecimal debts, BigDecimal total,
-                      BigDecimal realTotal) {
+                      BigDecimal realTotal, BigDecimal savings, BigDecimal credits, BigDecimal realFactor) {
   }
 
   /** What is not in the total because it is not in euro: how many of each, and their currencies. */
@@ -108,6 +112,7 @@ public class NetWorth {
   private final com.rondinella.moneymanageapi.assets.Assets assets;
   private final com.rondinella.moneymanageapi.fx.FxRates rates;
   private final com.rondinella.moneymanageapi.taxes.Taxes taxes;
+  private final com.rondinella.moneymanageapi.savings.DerivedAccountRepository savingsAccounts;
 
   public NetWorth(DailyBalanceRepository dailyBalances, BankTransactionRepository transactions,
                   BrokerTransactionRepository brokerTransactions, BrokerTransactionService broker,
@@ -118,7 +123,9 @@ public class NetWorth {
                   @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.crypto.Crypto crypto,
                   @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.assets.Assets assets,
                   com.rondinella.moneymanageapi.fx.FxRates rates,
-                  @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.taxes.Taxes taxes) {
+                  @org.springframework.context.annotation.Lazy com.rondinella.moneymanageapi.taxes.Taxes taxes,
+                  com.rondinella.moneymanageapi.savings.DerivedAccountRepository savingsAccounts) {
+    this.savingsAccounts = savingsAccounts;
     this.rates = rates;
     this.taxes = taxes;
     this.assets = assets;
@@ -153,12 +160,15 @@ public class NetWorth {
     com.rondinella.moneymanageapi.fx.FxRates.Table fx = rates.table();
     int accounts = 0;
     int excludedAccounts = 0;
+    Set<String> savings = new HashSet<>();
+    savingsAccounts.findAll().forEach(d -> savings.add(d.getName()));
     for (String account : Stream.concat(transactions.findDistinctAccounts().stream(), balances.keySet().stream())
         .distinct().toList()) {
       String currency = currencies.getOrDefault(account, CURRENCY);
       if (fx.knows(currency)) {
         accounts++;
-        cash.add(new Cash(currency.toUpperCase(), balances.getOrDefault(account, new TreeMap<>()), fx));
+        cash.add(new Cash(currency.toUpperCase(), balances.getOrDefault(account, new TreeMap<>()), fx,
+            savings.contains(account)));
       } else {
         excludedAccounts++;
         otherCurrencies.add(currency.toUpperCase());
@@ -251,12 +261,16 @@ public class NetWorth {
     double factor = inflation.factor(java.time.YearMonth.from(p.date()), java.time.YearMonth.from(today));
     return new Point(p.date(), p.cash(), p.investments(), p.realEstate(), p.otherAssets(), p.pension(), p.crypto(),
         p.debts(), p.total(),
-        p.total().multiply(BigDecimal.valueOf(factor)).setScale(2, java.math.RoundingMode.HALF_UP));
+        p.total().multiply(BigDecimal.valueOf(factor)).setScale(2, java.math.RoundingMode.HALF_UP), p.savings(),
+        p.credits(), BigDecimal.valueOf(factor).setScale(6, java.math.RoundingMode.HALF_UP));
   }
 
-  /** the balances of an account by day in its currency, and the rates to turn them into euro */
+  /**
+   * the balances of an account by day in its currency, and the rates to turn them into euro; {@code savings}: a rebuilt
+   * savings account
+   */
   private record Cash(String currency, NavigableMap<LocalDate, BigDecimal> balances,
-                      com.rondinella.moneymanageapi.fx.FxRates.Table fx) {
+                      com.rondinella.moneymanageapi.fx.FxRates.Table fx, boolean savings) {
 
     BigDecimal euroOn(LocalDate day) {
       Map.Entry<LocalDate, BigDecimal> last = balances.floorEntry(day);
@@ -269,10 +283,14 @@ public class NetWorth {
 
   private static Point point(LocalDate day, List<Cash> cash, NavigableMap<LocalDate, BigDecimal> worth, Owned owned) {
     BigDecimal money = BigDecimal.ZERO;
+    BigDecimal saved = BigDecimal.ZERO;
     for (Cash account : cash) {
       BigDecimal value = account.euroOn(day);
       if (value != null) {
         money = money.add(value);
+        if (account.savings()) {
+          saved = saved.add(value);
+        }
       }
     }
     Map.Entry<LocalDate, BigDecimal> invested = worth.floorEntry(day);
@@ -286,11 +304,15 @@ public class NetWorth {
       }
     }
     BigDecimal things = BigDecimal.ZERO;
+    BigDecimal lent = BigDecimal.ZERO;
     for (OtherAsset asset : owned.others()) {
       BigDecimal value = com.rondinella.moneymanageapi.assets.Schedule.valueOn(asset, owned.debtsById(), owned.credits(),
           day);
       if (value != null) {
         things = things.add(value);
+        if ("RECEIVABLE".equals(asset.getKind())) {
+          lent = lent.add(value);
+        }
       }
     }
     BigDecimal pension = BigDecimal.ZERO;
@@ -310,7 +332,8 @@ public class NetWorth {
     debts = debts.subtract(owned.taxes().owedOn(day));
     BigDecimal coins = owned.crypto().valueOn(day);
     BigDecimal total = money.add(investments).add(property).add(things).add(pension).add(coins).add(debts);
-    return new Point(day, money, investments, property, things, pension, coins, debts, total, total);
+    return new Point(day, money, investments, property, things, pension, coins, debts, total, total, saved, lent,
+        BigDecimal.ONE);
   }
 
   /**
