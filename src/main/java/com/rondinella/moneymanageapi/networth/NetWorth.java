@@ -90,10 +90,14 @@ public class NetWorth {
                            com.rondinella.moneymanageapi.taxes.Taxes.Latent latent, BigDecimal netOfLatent) {
   }
 
-  /** what is in the total besides accounts and investments */
+  /**
+   * what is in the total besides accounts and investments; {@code cryptoValue}: the crypto of a day, made ready once for
+   * all the days
+   */
   private record Owned(List<RealEstate> estates, Map<Long, RealEstateTimeline> timelines, List<OtherAsset> others,
                        List<Debt> debts, List<NavigableMap<LocalDate, BigDecimal>> pensions, Map<Long, Debt> debtsById,
                        com.rondinella.moneymanageapi.crypto.Crypto.Snapshot crypto,
+                       java.util.function.Function<LocalDate, BigDecimal> cryptoValue,
                        Map<Long, NavigableMap<LocalDate, com.rondinella.moneymanageapi.assets.CreditMovements.Sums>> credits,
                        com.rondinella.moneymanageapi.taxes.TaxRules.Ledger taxes) {
   }
@@ -212,7 +216,7 @@ public class NetWorth {
     debts.findAll().forEach(d -> debtsById.put(d.getId(), d));
     com.rondinella.moneymanageapi.crypto.Crypto.Snapshot coins = crypto.snapshot();
     Owned owned = new Owned(estates, realEstateService.timelines(), others, owed, pensionFunds.euroTimelines(), debtsById,
-        coins, assets.credits(), taxes.ledger(coins, today));
+        coins, coins.valuer(), assets.credits(), taxes.ledger(coins, today));
 
     LocalDate start = from != null ? from : firstDay(owned, today);
     if (start.isAfter(today)) {
@@ -330,7 +334,7 @@ public class NetWorth {
     }
     // the taxes on the gains realised by then, until they are paid
     debts = debts.subtract(owned.taxes().owedOn(day));
-    BigDecimal coins = owned.crypto().valueOn(day);
+    BigDecimal coins = owned.cryptoValue().apply(day);
     BigDecimal total = money.add(investments).add(property).add(things).add(pension).add(coins).add(debts);
     return new Point(day, money, investments, property, things, pension, coins, debts, total, total, saved, lent,
         BigDecimal.ONE);

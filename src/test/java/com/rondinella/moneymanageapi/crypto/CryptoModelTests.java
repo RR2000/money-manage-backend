@@ -87,6 +87,75 @@ public class CryptoModelTests {
     assertEquals(0, new BigDecimal("1.37").compareTo(CryptoPortfolio.valueOn(rows, prices, LocalDate.of(2026, 8, 1))));
   }
 
+  /**
+   * The valuer made ready once gives every day the same value as the walk made again for that day, to the scale:
+   * made-up movements over three accounts and four assets, with transfers between the accounts (some with a deposit
+   * dated before its withdrawal, some in the same chain transaction), sales, fees and rewards.
+   */
+  @Test
+  void theValuerMadeOnceGivesTheSameValueOfEveryDay() {
+    java.util.Random random = new java.util.Random(20261204);
+    String[] sources = {"BINANCE", "REVOLUT", "BSC main"};
+    String[] assets = {"BTC", "BNB", "USDC", "KABOSU"};
+    CryptoMovement.Kind[] kinds = {CryptoMovement.Kind.BUY, CryptoMovement.Kind.SELL, CryptoMovement.Kind.FEE,
+        CryptoMovement.Kind.STAKING_REWARD, CryptoMovement.Kind.DEPOSIT, CryptoMovement.Kind.WITHDRAWAL};
+    LocalDate first = LocalDate.of(2021, 1, 1);
+    List<CryptoMovement> rows = new java.util.ArrayList<>();
+    for (int i = 0; i < 500; i++) {
+      LocalDate day = first.plusDays(random.nextInt(1800));
+      String asset = assets[random.nextInt(assets.length)];
+      String units = String.valueOf(1 + random.nextInt(1000) / 100.0);
+      CryptoMovement m = mv(sources[random.nextInt(sources.length)], kinds[random.nextInt(kinds.length)], day, asset,
+          units, i);
+      if (random.nextBoolean()) {
+        m.setUnitPrice(new BigDecimal(1 + random.nextInt(500)));
+      }
+      rows.add(m);
+      if (i % 5 == 0) {
+        // a transfer to another account, the deposit a day before, the same day or two days after
+        String from = m.getSource();
+        String to = sources[(java.util.Arrays.asList(sources).indexOf(from) + 1) % sources.length];
+        CryptoMovement out = mv(from, CryptoMovement.Kind.WITHDRAWAL, day, asset, units, 1000 + i);
+        CryptoMovement in = mv(to, CryptoMovement.Kind.DEPOSIT, day.plusDays(random.nextInt(4) - 1), asset, units, 2000 + i);
+        if (i % 10 == 0) {
+          out.setChainTx("0x" + i);
+          in.setChainTx("0x" + i);
+        }
+        rows.add(out);
+        rows.add(in);
+      }
+    }
+    Map<String, NavigableMap<LocalDate, BigDecimal>> prices = new java.util.HashMap<>();
+    for (String asset : List.of("BTC", "BNB", "USDC")) {
+      NavigableMap<LocalDate, BigDecimal> series = new TreeMap<>();
+      for (LocalDate d = first.plusDays(30); d.isBefore(first.plusDays(1900)); d = d.plusDays(7)) {
+        series.put(d, new BigDecimal(1 + random.nextInt(60000)).movePointLeft(2));
+      }
+      prices.put(asset, series);
+    }
+    CryptoPortfolio.Valuer valuer = new CryptoPortfolio.Valuer(rows, prices);
+    int nonZero = 0;
+    for (LocalDate day = first.minusDays(3); day.isBefore(first.plusDays(1830)); day = day.plusDays(1)) {
+      BigDecimal old = CryptoPortfolio.valueOn(rows, prices, day);
+      assertEquals(old, valuer.valueOn(day), day.toString());
+      nonZero += old.signum() != 0 ? 1 : 0;
+    }
+    assertTrue(nonZero > 1000, "most days hold something: " + nonZero);
+    assertTrue(CryptoPortfolio.transfers(rows).size() > 50, "the transfers are paired");
+  }
+
+  private static CryptoMovement mv(String source, CryptoMovement.Kind kind, LocalDate day, String asset, String units,
+                                   int n) {
+    CryptoMovement m = new CryptoMovement();
+    m.setSource(source);
+    m.setKind(kind);
+    m.setDay(day);
+    m.setAsset(asset);
+    m.setUnits(new BigDecimal(units));
+    m.setKey(source + kind + day + n);
+    return m;
+  }
+
   @Test
   void aRecordedAnswerOfThePriceSource() {
     String body = "{\"prices\":[[1764547200000,0.9201],[1764633600000,0.9187],[1764640000000,0.9190]],"
