@@ -310,8 +310,70 @@ class WalletHistoryTests {
     CryptoWalletToken good = token(GOOD, "GOOD", CryptoWalletToken.Verdict.UNPRICED);
     good.setDecimals(0);
     List<CryptoMovement> m = WalletHistory.movements(w, List.of(buy, sell), null, Map.of(GOOD, good), Map.of(GOOD, "GOOD"));
-    assertEquals(List.of("DEPOSIT 1000", "WITHDRAWAL 950"),
+    // the transfers as they are; the 100 the balance grew by itself before the sale: reflections
+    assertEquals(List.of("DEPOSIT 1000", "EARN_REWARD 100", "WITHDRAWAL 1050"),
         m.stream().map(x -> x.getKind() + " " + x.getUnits().stripTrailingZeros().toPlainString()).toList());
+  }
+
+  /**
+   * The case of 11/05/2021 (made-up addresses, units in billions as on the chain, no decimals): a reflection token
+   * bought, then sold for a stablecoin when the reflections since the buy were more than the units sold, so its balance
+   * went up in the block of the sale. The sale is a sale (the swap is seen), the reflections a reward of their own, the
+   * token's fee on another sale a fee: nothing came from outside but the BNB that bought the token.
+   */
+  @Test
+  void aReflectionTokenSoldWhileItsBalanceGrewIsASwapNotADeposit() {
+    String busd = "0x00000000000000000000000000000000000000d1";
+    Instant may10 = Instant.parse("2021-05-10T20:00:00Z");
+    Instant may11 = Instant.parse("2021-05-11T11:00:00Z");
+    Instant may12 = Instant.parse("2021-05-12T21:52:00Z");
+    CryptoWalletTransfer bnbIn = t(HASH1, null, CryptoWalletTransfer.IN, 3_000_000_000_000_000_000L, null, may10.minusSeconds(3600));
+    bnbIn.setBlock(1L);
+    CryptoWalletTransfer bnbOut = t(HASH2, null, CryptoWalletTransfer.OUT, 3_000_000_000_000_000_000L, null, may10);
+    bnbOut.setBlock(2L);
+    CryptoWalletTransfer buy = t(HASH2, GOOD, CryptoWalletTransfer.IN, 7352, null, may10);
+    buy.setBlock(2L);
+    buy.setBalanceAfter(BigInteger.valueOf(7352));
+    // 581 sold for 18,253 BUSD: the balance went from 7,352 to 7,685 (914 of reflections in 15 hours)
+    CryptoWalletTransfer sell = t(HASH3, GOOD, CryptoWalletTransfer.OUT, 581, null, may11);
+    sell.setBlock(3L);
+    sell.setBalanceAfter(BigInteger.valueOf(7685));
+    CryptoWalletTransfer busdIn = t(HASH3, busd, CryptoWalletTransfer.IN, 18253, null, may11);
+    busdIn.setBlock(3L);
+    // 2,765 sold: the balance fell by 2,867 (the token's fee on the sale, less the reflections since)
+    String hash4 = "0x" + "4".repeat(64);
+    CryptoWalletTransfer sell2 = t(hash4, GOOD, CryptoWalletTransfer.OUT, 2765, null, may12);
+    sell2.setBlock(4L);
+    sell2.setBalanceAfter(BigInteger.valueOf(4818));
+    CryptoWalletTransfer busdIn2 = t(hash4, busd, CryptoWalletTransfer.IN, 40000, null, may12);
+    busdIn2.setBlock(4L);
+    CryptoWallet w = new CryptoWallet();
+    w.setId(1L);
+    w.setChain("BSC");
+    w.setLabel("main");
+    CryptoWalletToken good = token(GOOD, "GOOD", CryptoWalletToken.Verdict.VALUED);
+    good.setDecimals(0);
+    CryptoWalletToken stable = token(busd, "BUSD", CryptoWalletToken.Verdict.VALUED);
+    stable.setDecimals(0);
+    List<CryptoMovement> m = new java.util.ArrayList<>(WalletHistory.movements(w,
+        List.of(bnbIn, bnbOut, buy, sell, busdIn, sell2, busdIn2), null,
+        Map.of(GOOD, good, busd, stable), Map.of(GOOD, "GOOD", busd, "BUSD")));
+    assertEquals(List.of("DEPOSIT BNB 3", "SELL BNB 3", "BUY GOOD 7352", "EARN_REWARD GOOD 914", "SELL GOOD 581",
+            "BUY BUSD 18253", "SELL GOOD 2765", "FEE GOOD 102", "BUY BUSD 40000"),
+        m.stream().map(x -> x.getKind() + " " + x.getAsset() + " " + x.getUnits().stripTrailingZeros().toPlainString()).toList());
+    // the reflections: no income, at no cost
+    CryptoMovement reward = m.get(3);
+    assertEquals(0, reward.getValue().signum());
+    // the accounts: only the 3 BNB came from outside (at 500), the sales are trades
+    LocalDate d10 = LocalDate.of(2021, 5, 10);
+    Map<String, java.util.NavigableMap<LocalDate, BigDecimal>> prices = Map.of(
+        "BNB", new java.util.TreeMap<>(Map.of(d10, new BigDecimal("500"))),
+        "BUSD", new java.util.TreeMap<>(Map.of(d10, new BigDecimal("0.82"))),
+        "GOOD", new java.util.TreeMap<>(Map.of(d10, new BigDecimal("0.2"))));
+    WalletPrices.valueSwaps(m, new CryptoPortfolio.Pricer(m, prices), "BSC ");
+    CryptoPortfolio.Account a = CryptoPortfolio.accounts(m, prices, LocalDate.of(2021, 5, 13)).getFirst();
+    assertEquals(0, new BigDecimal("1500.00").compareTo(a.inOutside()), a.toString());
+    assertEquals(0, a.income().signum(), a.toString());
   }
 
   private static CryptoWalletToken token(String contract, String symbol, CryptoWalletToken.Verdict verdict) {
