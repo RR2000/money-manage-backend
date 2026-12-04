@@ -1,5 +1,6 @@
 package com.rondinella.moneymanageapi;
 
+import com.rondinella.moneymanageapi.banktransactions.AccountPages;
 import com.rondinella.moneymanageapi.brokertransactions.DegiroFiles;
 import com.rondinella.moneymanageapi.imports.ImportFiles;
 import com.rondinella.moneymanageapi.imports.ImportKind;
@@ -176,9 +177,12 @@ class ImportDetectTests {
   void theAccountIsGuessedAmongTheUsersAccounts() throws Exception {
     Account a = register();
     for (String account : List.of("Revolut_Current", "Revolut Bills", "Revolut Savings", "Intesa",
-        "Intesa Salvadanaio", "Unicredit")) {
+        "Intesa Salvadanaio", "Unicredit", "Revolut Vacanze")) {
       movement(a, account);
     }
+    // a derived account (its rows made from another account's transfers) never takes a file
+    jdbc.update("INSERT INTO " + a.schema() + ".derived_account (name, source_account, patterns, currency) "
+        + "VALUES ('Revolut Vacanze', 'Revolut_Current', 'vacanze', 'EUR')");
     JsonNode files = detect(a, List.of(
         new ImportFiles.Sample("revolut.csv", ImportFiles.REVOLUT.getBytes(StandardCharsets.UTF_8), null),
         new ImportFiles.Sample("savings.csv", ImportFiles.REVOLUT_SAVINGS.getBytes(StandardCharsets.UTF_8), null),
@@ -195,6 +199,10 @@ class ImportDetectTests {
     JsonNode revolut = files.get(0);
     assertEquals(List.of("Revolut_Current", "Revolut Bills"), texts(revolut.get("account").get("candidates")));
     assertEquals("Revolut_Current", revolut.get("account").get("name").asString());
+    // the ids of the account pages, the candidates' in the same order
+    assertEquals(AccountPages.idOf("Revolut_Current"), revolut.get("account").get("id").asString());
+    assertEquals(List.of(AccountPages.idOf("Revolut_Current"), AccountPages.idOf("Revolut Bills")),
+        texts(revolut.get("account").get("candidateIds")));
     assertFalse(revolut.get("sure").asBoolean());
     assertEquals("SEVERAL_ACCOUNTS", revolut.get("reason").asString());
     assertFalse(revolut.get("account").get("fixed").asBoolean());
@@ -211,6 +219,8 @@ class ImportDetectTests {
     // none: a new one proposed
     JsonNode hype = files.get(3);
     assertTrue(hype.get("account").get("name").isNull());
+    assertTrue(hype.get("account").get("id").isNull());
+    assertEquals(0, hype.get("account").get("candidateIds").size());
     assertEquals("Hype", hype.get("account").get("suggestedNew").asString());
     assertEquals("NO_ACCOUNT", hype.get("reason").asString());
 
@@ -223,6 +233,7 @@ class ImportDetectTests {
     JsonNode degiro = files.get(5);
     assertTrue(degiro.get("account").get("fixed").asBoolean());
     assertEquals("Degiro", degiro.get("account").get("name").asString());
+    assertEquals(AccountPages.idOf("Degiro"), degiro.get("account").get("id").asString(), "the page it will have");
     assertEquals(0, degiro.get("account").get("candidates").size());
     assertEquals("Conto_Esempio", files.get(6).get("account").get("name").asString(), "named as the import names it");
 
@@ -253,6 +264,43 @@ class ImportDetectTests {
     }
     mvc.perform(request.header("Authorization", a.auth()))
         .andExpect(status().isBadRequest()).andExpect(jsonPath("$.code").value("FILES"));
+  }
+
+  /**
+   * The history cannot be written (its table gone): every import still answers as before and stays written, the
+   * entry is only missing.
+   */
+  @Test
+  void anImportStaysWrittenWhenItsHistoryCannotBe() throws Exception {
+    Account a = register();
+    jdbc.execute("ALTER TABLE " + a.schema() + ".import_log RENAME TO import_log_away");
+    try {
+      bankUpload(a, "Unicredit", "unicredit.csv", ImportFiles.UNICREDIT.getBytes(StandardCharsets.UTF_8), null)
+          .andExpect(status().isCreated());
+      assertEquals(2, count(a, "SELECT count(*) FROM {s}.bank_transaction"));
+
+      MockMultipartFile revolut = new MockMultipartFile("file", "revolut.csv", "text/csv",
+          ImportFiles.REVOLUT.getBytes(StandardCharsets.UTF_8));
+      mvc.perform(multipart("/api/imports/revolut/merge").file(revolut).param("newAccount", "Revolut prova")
+          .param("dryRun", "false").header("Authorization", a.auth())).andExpect(status().isOk())
+          .andExpect(jsonPath("$.added").value(2));
+      assertEquals(4, count(a, "SELECT count(*) FROM {s}.bank_transaction"));
+
+      byte[] ledger = com.rondinella.moneymanageapi.crypto.BinanceImporterTests.LEDGER.getBytes(StandardCharsets.UTF_8);
+      JsonNode written = JSON.readTree(mvc.perform(multipart("/api/crypto/import")
+              .file(new MockMultipartFile("file", "binance.csv", "text/csv", ledger)).param("source", "binance")
+              .param("dryRun", "false").header("Authorization", a.auth()))
+          .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+      assertTrue(written.get("added").asInt() > 0, written.toString());
+      JsonNode again = JSON.readTree(mvc.perform(multipart("/api/crypto/import")
+              .file(new MockMultipartFile("file", "binance.csv", "text/csv", ledger)).param("source", "binance")
+              .param("dryRun", "true").header("Authorization", a.auth()))
+          .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+      assertEquals(0, again.get("fresh").asInt(), "the crypto import was not rolled back");
+    } finally {
+      jdbc.execute("ALTER TABLE " + a.schema() + ".import_log_away RENAME TO import_log");
+    }
+    assertEquals(0, recent(a).size(), "the entries are only missing");
   }
 
   private org.springframework.test.web.servlet.ResultActions bankUpload(Account a, String bank, String name,

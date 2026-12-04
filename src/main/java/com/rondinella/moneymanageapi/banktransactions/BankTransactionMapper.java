@@ -11,13 +11,13 @@ import java.util.Map;
 public interface BankTransactionMapper {
   BankTransactionMapper INSTANCE = new BankTransactionMapperImpl(); // Singleton instance
 
-  /** the columns of a Unicredit export (a CSV with ";") */
   /** the account of every movement of a Unicredit export */
   String UNICREDIT_ACCOUNT = "Unicredit";
   String UNICREDIT_DATE = "Data Registrazione";
   String UNICREDIT_DESCRIPTION = "Descrizione";
   String UNICREDIT_AMOUNT = "Importo (EUR)";
-  java.util.List<String> UNICREDIT_COLUMNS = java.util.List.of(UNICREDIT_DATE, UNICREDIT_DESCRIPTION, UNICREDIT_AMOUNT);
+  /** the columns of a Unicredit export (a CSV with ";") */
+  List<String> UNICREDIT_COLUMNS = List.of(UNICREDIT_DATE, UNICREDIT_DESCRIPTION, UNICREDIT_AMOUNT);
 
   BankTransactionDto toDto(BankTransaction entity);
 

@@ -2,9 +2,10 @@ package com.rondinella.moneymanageapi.imports;
 
 import com.rondinella.moneymanageapi.banktransactions.BankTransactionRepository;
 import com.rondinella.moneymanageapi.common.ApiError;
+import com.rondinella.moneymanageapi.savings.DerivedAccount;
+import com.rondinella.moneymanageapi.savings.DerivedAccountRepository;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
-import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.io.IOException;
@@ -12,7 +13,10 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * What each file of an upload is, by its content: every {@link ImportDetector} looks at it, the strongest match is the
@@ -45,21 +49,27 @@ public class ImportDetection {
 
   private final Map<ImportKind, ImportDetector> detectors = new EnumMap<>(ImportKind.class);
   private final BankTransactionRepository transactions;
+  private final DerivedAccountRepository derived;
 
-  public ImportDetection(List<ImportDetector> detectors, BankTransactionRepository transactions) {
+  public ImportDetection(List<ImportDetector> detectors, BankTransactionRepository transactions,
+                         DerivedAccountRepository derived) {
     for (ImportDetector d : detectors) {
       if (this.detectors.put(d.kind(), d) != null) {
         throw new IllegalStateException("two detectors for " + d.kind());
       }
     }
     this.transactions = transactions;
+    this.derived = derived;
   }
 
   public List<ImportKind.View> kinds() {
     return java.util.Arrays.stream(ImportKind.values()).map(ImportKind::view).toList();
   }
 
-  @Transactional(readOnly = true)
+  /**
+   * No transaction around it: only the accounts are read from the database, then the files are parsed without holding
+   * a connection.
+   */
   public Result detect(List<MultipartFile> files) {
     if (files == null || files.isEmpty() || files.size() > MAX_FILES) {
       throw new ApiError(HttpStatus.BAD_REQUEST, "FILES", "FILES", Map.of("max", MAX_FILES));
@@ -68,7 +78,7 @@ public class ImportDetection {
       throw new ApiError(HttpStatus.CONTENT_TOO_LARGE, "FILES_TOO_LARGE", "FILES_TOO_LARGE",
           Map.of("maxMb", MAX_BYTES / 1024 / 1024));
     }
-    List<String> accounts = transactions.findDistinctAccounts();
+    List<String> accounts = accounts();
     List<FileResult> out = new ArrayList<>();
     for (MultipartFile f : files) {
       byte[] bytes;
@@ -84,6 +94,14 @@ public class ImportDetection {
     return new Result(out);
   }
 
+  /** the accounts a file can go into: the derived ones (made from another account's rows) are never one */
+  private List<String> accounts() {
+    Set<String> made = derived.findAll().stream().map(DerivedAccount::getName).filter(java.util.Objects::nonNull)
+        .map(n -> n.toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
+    return transactions.findDistinctAccounts().stream().filter(a -> a != null && !made.contains(a.toLowerCase(
+        Locale.ROOT))).toList();
+  }
+
   private record Hit(ImportKind kind, int strength) {
   }
 
@@ -94,7 +112,7 @@ public class ImportDetection {
       int strength;
       try {
         strength = d.detect(sample);
-      } catch (RuntimeException e) {
+      } catch (RuntimeException | StackOverflowError e) {
         strength = ImportDetector.NONE;
       }
       if (strength > ImportDetector.NONE) {
@@ -114,7 +132,7 @@ public class ImportDetection {
     if (best.kind().needsAccount()) {
       try {
         account = detectors.get(best.kind()).account(sample, accounts);
-      } catch (RuntimeException e) {
+      } catch (RuntimeException | StackOverflowError e) {
         account = null;
       }
     }

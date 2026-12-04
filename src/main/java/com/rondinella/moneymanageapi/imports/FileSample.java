@@ -10,12 +10,15 @@ import org.apache.poi.ss.usermodel.Workbook;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 
 import java.io.ByteArrayInputStream;
+import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipInputStream;
 
 /**
  * What the detectors look at in a file, each part read once and only when a detector asks for it: the name and the
@@ -26,6 +29,11 @@ import java.util.function.Supplier;
 public final class FileSample implements AutoCloseable {
 
   public static final int PDF_PAGES = 3;
+  /**
+   * The most an XLSX may hold once unzipped to be opened: a bank's list of movements is far below it, a zip bomb far
+   * above (a few MB that inflate to GB would fill the memory before a cell is read).
+   */
+  public static final long MAX_XLSX_UNZIPPED = 16L * 1024 * 1024;
   private static final int BINARY_PROBE = 8192;
 
   private final String name;
@@ -129,7 +137,7 @@ public final class FileSample implements AutoCloseable {
             stripper.setEndPage(p);
             pages.add(stripper.getText(doc));
           }
-        } catch (Exception | LinkageError e) {
+        } catch (Exception | LinkageError | StackOverflowError e) {
           pages.clear();
         }
       }
@@ -152,15 +160,34 @@ public final class FileSample implements AutoCloseable {
   public Sheet sheet() {
     if (!workbookRead) {
       workbookRead = true;
-      if (isZip()) {
+      if (isZip() && unzippedAtMost(MAX_XLSX_UNZIPPED)) {
         try {
           workbook = new XSSFWorkbook(new ByteArrayInputStream(bytes));
-        } catch (Exception | LinkageError e) {
+        } catch (Exception | LinkageError | StackOverflowError e) {
           workbook = null;
         }
       }
     }
     return workbook == null || workbook.getNumberOfSheets() == 0 ? null : workbook.getSheetAt(0);
+  }
+
+  /** the zip inflated, nothing kept: true when all its entries together are at most {@code max} bytes */
+  private boolean unzippedAtMost(long max) {
+    byte[] buffer = new byte[8192];
+    long total = 0;
+    try (ZipInputStream zip = new ZipInputStream(new ByteArrayInputStream(bytes))) {
+      for (ZipEntry e = zip.getNextEntry(); e != null; e = zip.getNextEntry()) {
+        for (int n = zip.read(buffer); n > 0; n = zip.read(buffer)) {
+          total += n;
+          if (total > max) {
+            return false;
+          }
+        }
+      }
+      return true;
+    } catch (IOException | RuntimeException e) {
+      return false;
+    }
   }
 
   private static final DataFormatter CELLS = new DataFormatter();
