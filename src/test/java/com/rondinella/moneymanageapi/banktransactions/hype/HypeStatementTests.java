@@ -91,6 +91,68 @@ public class HypeStatementTests {
     }
   }
 
+  /**
+   * A made-up list of movements ("LISTA MOVIMENTI"), in the layout of Hype's: newest first, booking day then the day
+   * of the operation, the description cut inside the words over a narrow column and going on into the next page, the
+   * foot of the page in between, the totals at the end. Its 2020 rows are the ones of PAGE_1/PAGE_2 (one with another
+   * booking day and text) plus one that statement does not have; 2019 makes the 100.00 that statement opens with.
+   */
+  public static final List<String> LIST_1 = List.of(
+      "Piazza Esempio 1 - 10100 TORINO",
+      "MARIO ESEMPIO",
+      "Data 03/12/2026",
+      "LISTA MOVIMENTI",
+      "Ciao MARIO,",
+      "questo e' il dettaglio dei movimenti che hai effettuato dal 15/11/2019 al 21/12/2020:",
+      "DATA DATA DESCRIZIONE IMPORTO",
+      "CONTABILE VALUTA OPERAZIONE",
+      "13/02/2020 10/02/2020 ADDEBITO SDD ESEMP -87,50",
+      "IO SPA",
+      "20/01/2020 20/01/2020 Bonifico in uscita -5,00",
+      "08/01/2020 05/01/2020 Bonifico in entrat +1.000,00",
+      "a",
+      "02/01/2020 02/01/2020 PAGAMENTO PRESS -12,50",
+      "O - BAR ESEMPIO ",
+      "TORINO",
+      "20/12/2019 18/12/2019 PAGAMENTO PRESS -20,00",
+      "O - MC DONALDapos",
+      "Banca Sella S.p.A. - Piazza Esempio n. 1, 10100 Torino - Capitale sociale 1.000,00");
+  public static final List<String> LIST_2 = List.of(
+      ";S ESEMPIO",
+      "15/11/2019 15/11/2019 RICARICA HYPE +120,00",
+      "Totale Entrate: EUR 1.120,00",
+      "Totale Uscite: EUR 125,00",
+      "Banca Sella S.p.A. - Piazza Esempio n. 1, 10100 Torino - Capitale sociale 1.000,00");
+
+  @Test
+  void aListOfMovementsIsToldApartAndReadOldestFirst() {
+    HypeStatement.Statement s = HypeStatement.parse(List.of(String.join("\n", LIST_1), String.join("\n", LIST_2)));
+    assertEquals(HypeStatement.Format.MOVEMENTS, s.format());
+    assertEquals(LocalDate.of(2019, 11, 15), s.from());
+    assertEquals(LocalDate.of(2020, 12, 21), s.to());
+    assertNull(s.opening());
+    assertEquals(List.of("2019-11-15 120.00 RICARICA HYPE", "2019-12-18 -20.00 PAGAMENTO PRESSO - MC DONALD'S ESEMPIO",
+            "2020-01-02 -12.50 PAGAMENTO PRESSO - BAR ESEMPIO TORINO", "2020-01-05 1000.00 Bonifico in entrata",
+            "2020-01-20 -5.00 Bonifico in uscita", "2020-02-10 -87.50 ADDEBITO SDD ESEMPIO SPA"),
+        s.movements().stream().map(m -> m.day() + " " + m.amount() + " " + m.description()).toList());
+    // the booking day is kept as the other day of the row
+    assertEquals(LocalDate.of(2020, 1, 8), s.movements().get(3).valueDay());
+    assertTrue(s.adds(), "in 1,120.00 and out 125.00, as the totals say");
+    List<RevolutMerge.Row> rows = HypeImport.rows(List.of(s));
+    assertNull(rows.getFirst().balance(), "a list has no balances");
+    assertEquals(LocalDate.of(2020, 1, 5).atTime(12, 0), rows.get(3).completed());
+    assertEquals(LocalDate.of(2020, 1, 8).atTime(12, 0), rows.get(3).started());
+    // the yearly statement is still read as one
+    assertEquals(HypeStatement.Format.YEARLY,
+        HypeStatement.parse(List.of(String.join("\n", PAGE_1), String.join("\n", PAGE_2))).format());
+  }
+
+  @Test
+  void aListWhoseTotalsDoNotMatchIsSaidSo() {
+    List<String> wrong = LIST_2.stream().map(l -> l.replace("125,00", "126,00")).toList();
+    assertFalse(HypeStatement.parse(List.of(String.join("\n", LIST_1), String.join("\n", wrong))).adds());
+  }
+
   @Test
   void readFromAPdf() throws Exception {
     HypeStatement.Statement s = HypeStatement.read(pdf(List.of(PAGE_1, PAGE_2)));
