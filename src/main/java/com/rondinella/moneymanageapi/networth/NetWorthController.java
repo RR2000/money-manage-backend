@@ -20,9 +20,15 @@ public class NetWorthController {
     this.netWorth = netWorth;
   }
 
-  /** from {@code from} (ISO date) or from the first day with data */
+  /**
+   * from {@code from} (ISO date) or from the first day with data; the Server-Timing header says how long each step took
+   * (milliseconds, no data)
+   */
   @GetMapping
-  public NetWorth.Answer get(@RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from) {
-    return netWorth.compute(from, LocalDate.now(AccountPages.ZONE));
+  public org.springframework.http.ResponseEntity<NetWorth.Answer> get(
+      @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from) {
+    NetWorth.Timings timings = new NetWorth.Timings();
+    NetWorth.Answer answer = netWorth.compute(from, LocalDate.now(AccountPages.ZONE), timings);
+    return org.springframework.http.ResponseEntity.ok().header("Server-Timing", timings.header()).body(answer);
   }
 }

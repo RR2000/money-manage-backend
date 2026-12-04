@@ -131,6 +131,17 @@ class NetWorthTests {
   }
 
   @Test
+  void theStepsOfTheNetWorthAreTimedInTheServerTimingHeader() throws Exception {
+    String auth = register(true);
+    String header = mvc.perform(get("/api/net-worth").header("Authorization", auth)).andExpect(status().isOk())
+        .andReturn().getResponse().getHeader("Server-Timing");
+    assertNotNull(header);
+    for (String step : new String[]{"cash", "assets", "crypto", "taxes", "investments", "points"}) {
+      assertTrue(header.matches(".*\\b" + step + ";dur=\\d+.*"), header);
+    }
+  }
+
+  @Test
   void beforeTheFirstDataThereIsNothingAndWithoutFromItStartsAtTheFirstDay() throws Exception {
     String auth = register(true);
     // the sample flat was bought on 15 June 2019, the bank movements, the ETF and the car are much newer; the gold has
