@@ -25,6 +25,10 @@ public interface BankTransactionRepository extends JpaRepository<BankTransaction
 
   List<BankTransaction> findByAccountAndDatetimeBetweenOrderByIdAsc(String account, Timestamp from, Timestamp to);
 
+  /** the credits of every account in a time range (salary: the bank credit of a pay day) */
+  List<BankTransaction> findByDatetimeBetweenAndAmountGreaterThanOrderByDatetimeAscIdAsc(Timestamp from, Timestamp to,
+                                                                                         java.math.BigDecimal above);
+
   /** Rows without a bank id in a period: the ones a movement from the bank can be matched to. */
   List<BankTransaction> findByAccountAndExternalRefIsNullAndDatetimeBetweenOrderByIdAsc(String account, Timestamp from,
                                                                                         Timestamp to);
