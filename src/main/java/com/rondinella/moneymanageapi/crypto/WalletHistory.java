@@ -470,8 +470,11 @@ public class WalletHistory {
   /**
    * the movements of the wallets' history: before each wallet's first reading ({@code firstReading}, null: all), BNB
    * and the tokens of the history in and out, and the gas paid; the tokens' decimals as stored (unknown: left out).
-   * An asset rebuilt from the chain (every row of it has the balance after its block) moves by the changes of that
-   * balance instead (the gas included, for BNB).
+   * An asset rebuilt from the chain (every row of it has the balance after its block): BNB moves by the changes of that
+   * balance instead (the gas included); a token moves by its transfers, as any other, and what the balance did apart
+   * from them in a block is a movement of its own: more is reflections (EARN_REWARD, before the transfers), less is the
+   * token's fee (FEE, after them). So a sale stays a sale even when the reflections since the last block were more than
+   * the units sold (KABOSU, 11/05/2021), and the swap is seen.
    */
   public static List<CryptoMovement> movements(CryptoWallet w, List<CryptoWalletTransfer> rows, LocalDate firstReading,
                                                Map<String, CryptoWalletToken> countedByContract,
@@ -481,12 +484,53 @@ public class WalletHistory {
     Set<String> rebuilt = rebuilt(rows);
     Map<CryptoMovement, CryptoWalletTransfer> rowOf = new java.util.IdentityHashMap<>();
     Map<String, BigInteger> lastBalance = new HashMap<>();
+    // a token rebuilt from the chain: what its transfers moved in each block (in minus out)
+    Map<String, BigInteger> signedInBlock = new HashMap<>();
+    for (CryptoWalletTransfer t : rows) {
+      if (t.getContract() != null && rebuilt.contains(t.getContract()) && t.getRaw() != null) {
+        signedInBlock.merge(t.getContract() + "|" + t.getBlock(),
+            CryptoWalletTransfer.IN.equals(t.getDirection()) ? t.getRaw() : t.getRaw().negate(), BigInteger::add);
+      }
+    }
+    Set<String> residualDone = new HashSet<>();
     for (CryptoWalletTransfer t : rows) {
       LocalDate day = t.getAt().atZone(ZONE).toLocalDate();
       if (firstReading != null && !day.isBefore(firstReading)) {
         continue;
       }
       String key = t.getContract() == null ? "" : t.getContract();
+      if (rebuilt.contains(key) && t.getContract() != null) {
+        CryptoWalletToken token = countedByContract.get(t.getContract());
+        String asset = assetByContract.get(t.getContract());
+        String block = key + "|" + t.getBlock();
+        BigInteger before = lastBalance.getOrDefault(key, BigInteger.ZERO);
+        lastBalance.put(key, t.getBalanceAfter());
+        if (asset == null || token == null || token.getDecimals() == null) {
+          continue;
+        }
+        // what the balance did apart from the transfers of the block: reflections (more) or the token's fee (less)
+        BigInteger residual = BigInteger.ZERO;
+        if (residualDone.add(block)) {
+          residual = t.getBalanceAfter().subtract(before).subtract(signedInBlock.getOrDefault(block, BigInteger.ZERO));
+        }
+        if (residual.signum() > 0) {
+          reflection(out, w, t, source, day, asset, residual, token.getDecimals(), CryptoMovement.Kind.EARN_REWARD);
+        }
+        BigInteger raw = t.getRaw() == null ? BigInteger.ZERO : t.getRaw();
+        BigDecimal u = new BigDecimal(raw, token.getDecimals());
+        if (raw.signum() != 0 && u.compareTo(new BigDecimal("1e20")) < 0) {
+          boolean in = CryptoWalletTransfer.IN.equals(t.getDirection());
+          out.add(movement(source, in ? CryptoMovement.Kind.DEPOSIT : CryptoMovement.Kind.WITHDRAWAL, day, asset,
+              u.setScale(Math.min(18, Math.max(u.scale(), 0)), RoundingMode.DOWN), "WALLETBAL:" + w.getId() + ":" + t.getRef()));
+          rowOf.put(out.getLast(), t);
+          out.getLast().setChainTx(t.getHash());
+          out.getLast().setCounterparty(t.getCounterparty() == null ? null : t.getCounterparty().toLowerCase(java.util.Locale.ROOT));
+        }
+        if (residual.signum() < 0) {
+          reflection(out, w, t, source, day, asset, residual.negate(), token.getDecimals(), CryptoMovement.Kind.FEE);
+        }
+        continue;
+      }
       if (rebuilt.contains(key)) {
         BigInteger before = lastBalance.getOrDefault(key, BigInteger.ZERO);
         BigInteger change = t.getBalanceAfter().subtract(before);
@@ -650,6 +694,28 @@ public class WalletHistory {
 
   private static BigDecimal wei(BigInteger raw) {
     return new BigDecimal(raw).divide(WEI, 18, RoundingMode.DOWN);
+  }
+
+  /**
+   * the euro of a unit that a reflection token gives its holders: 0, no income (the units come at no cost, and their
+   * sale is all gain). null would value them at the price of the day, like any reward
+   */
+  static final BigDecimal REFLECTION_UNIT_PRICE = BigDecimal.ZERO;
+
+  /** what a rebuilt token's balance did apart from its transfers: reflections (EARN_REWARD) or the token's fee (FEE) */
+  private static void reflection(List<CryptoMovement> out, CryptoWallet w, CryptoWalletTransfer t, String source,
+                                 LocalDate day, String asset, BigInteger raw, int decimals, CryptoMovement.Kind kind) {
+    BigDecimal u = new BigDecimal(raw, decimals);
+    if (u.compareTo(new BigDecimal("1e20")) >= 0) {
+      return;
+    }
+    CryptoMovement m = movement(source, kind, day, asset, u.setScale(Math.min(18, Math.max(u.scale(), 0)), RoundingMode.DOWN),
+        "WALLETREFL:" + w.getId() + ":" + t.getRef());
+    if (kind == CryptoMovement.Kind.EARN_REWARD && REFLECTION_UNIT_PRICE != null) {
+      m.setValue(m.getUnits().multiply(REFLECTION_UNIT_PRICE));
+    }
+    m.setChainTx(t.getHash());
+    out.add(m);
   }
 
   private static CryptoMovement movement(String source, CryptoMovement.Kind kind, LocalDate day, String asset,
