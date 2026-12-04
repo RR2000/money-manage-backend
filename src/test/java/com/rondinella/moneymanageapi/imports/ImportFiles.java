@@ -4,6 +4,7 @@ import com.rondinella.moneymanageapi.banktransactions.hype.HypeStatementTests;
 import com.rondinella.moneymanageapi.banktransactions.intesa.IntesaPdfs;
 import com.rondinella.moneymanageapi.brokertransactions.DegiroFiles;
 import com.rondinella.moneymanageapi.crypto.CryptoModelTests;
+import com.rondinella.moneymanageapi.pension.PensionStatementFixtures;
 import com.rondinella.moneymanageapi.salary.PayslipFixtures;
 import org.apache.poi.ss.usermodel.Cell;
 import org.apache.poi.ss.usermodel.CellStyle;
@@ -136,6 +137,7 @@ public final class ImportFiles {
         ImportKind.HYPE_LIST);
     add(out, "payslip.pdf", PayslipFixtures.march(), ImportKind.PAYSLIP);
     add(out, "cu.pdf", PayslipFixtures.certificate2025(), ImportKind.TAX_CERTIFICATE);
+    add(out, "pension-2022.pdf", PensionStatementFixtures.statement2022(), ImportKind.PENSION_FUND_STATEMENT);
     add(out, "prices.csv", utf8(PRICES), ImportKind.PRICES);
     add(out, "notes.txt", utf8("hello world\nthis is not an export\n"), null);
     add(out, "photo.png", png(), null);

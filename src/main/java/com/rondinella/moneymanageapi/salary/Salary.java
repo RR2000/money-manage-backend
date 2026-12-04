@@ -10,6 +10,10 @@ import com.rondinella.moneymanageapi.imports.ImportLog;
 import com.rondinella.moneymanageapi.pension.PensionFund;
 import com.rondinella.moneymanageapi.pension.PensionFundRepository;
 import com.rondinella.moneymanageapi.pension.PensionFundValue;
+import com.rondinella.moneymanageapi.pension.PensionFundMovement;
+import com.rondinella.moneymanageapi.pension.PensionFundMovementRepository;
+import com.rondinella.moneymanageapi.pension.PensionFundStatement;
+import com.rondinella.moneymanageapi.pension.PensionFundStatementRepository;
 import com.rondinella.moneymanageapi.pension.PensionFundValueRepository;
 import com.rondinella.moneymanageapi.pension.PensionFunds;
 import org.springframework.http.HttpStatus;
@@ -92,7 +96,11 @@ public class Salary {
                          BigDecimal thirteenthPay, Long certificateId, List<Check> checks) {
   }
 
-  public record Overview(List<MonthView> months, List<YearView> years, BigDecimal tfrToFund) {
+  /**
+   * The months, the years, the TFR to the fund of all the payslips, and that TFR against the fund's statements (null:
+   * no statement imported; see {@link TfrCheck}).
+   */
+  public record Overview(List<MonthView> months, List<YearView> years, BigDecimal tfrToFund, TfrCheck.View tfrCheck) {
   }
 
   public record LineView(String section, String code, String description, String category, BigDecimal quantity,
@@ -122,11 +130,15 @@ public class Salary {
   private final PensionFundRepository funds;
   private final PensionFundValueRepository fundValues;
   private final PensionFunds pension;
+  private final PensionFundStatementRepository fundStatements;
+  private final PensionFundMovementRepository fundMovements;
   private final ImportLog log;
 
   public Salary(PayslipRepository payslips, PayslipLineRepository lines, TaxCertificateRepository certificates,
                 BankTransactionRepository transactions, PensionFundRepository funds,
-                PensionFundValueRepository fundValues, PensionFunds pension, ImportLog log) {
+                PensionFundValueRepository fundValues, PensionFunds pension,
+                PensionFundStatementRepository fundStatements, PensionFundMovementRepository fundMovements,
+                ImportLog log) {
     this.payslips = payslips;
     this.lines = lines;
     this.certificates = certificates;
@@ -134,6 +146,8 @@ public class Salary {
     this.funds = funds;
     this.fundValues = fundValues;
     this.pension = pension;
+    this.fundStatements = fundStatements;
+    this.fundMovements = fundMovements;
     this.log = log;
   }
 
@@ -365,7 +379,66 @@ public class Salary {
           sum(ms, MonthView::thirteenthPay), c == null ? null : c.getId(),
           c == null ? List.of() : checks(c, ms, all, byPayslip)));
     }
-    return new Overview(months, yearViews, sum(months, MonthView::tfrToFund));
+    return new Overview(months, yearViews, sum(months, MonthView::tfrToFund), tfrCheck(all));
+  }
+
+  /**
+   * The payslips' TFR to the fund against the statements of the funds imported (all funds together). A PENDING row (paid
+   * in, not invested at the end of its year) counts only while no later statement of its fund is there: the next
+   * statement has it again as a contribution.
+   */
+  private TfrCheck.View tfrCheck(List<Payslip> all) {
+    List<PensionFundStatement> stored = fundStatements.findAllByOrderByYearAscFundIdAsc();
+    if (stored.isEmpty()) {
+      return null;
+    }
+    Map<Long, Integer> lastYear = new java.util.HashMap<>();
+    Map<Integer, TfrCheck.Statement> byYear = new TreeMap<>();
+    for (PensionFundStatement s : stored) {
+      lastYear.merge(s.getFundId(), s.getYear(), Math::max);
+      TfrCheck.Statement there = byYear.get(s.getYear());
+      byYear.put(s.getYear(), there == null
+          ? new TfrCheck.Statement(s.getYear(), s.getStartDay(), s.getDay(), s.getValue(), s.getTfrTotal(),
+              s.getEmployeeTotal(), s.getEmployerTotal(), s.getOtherTotal())
+          : new TfrCheck.Statement(s.getYear(), min(there.startDay(), s.getStartDay()), max(there.day(), s.getDay()),
+              plus(there.value(), s.getValue()), plus(there.tfrTotal(), s.getTfrTotal()),
+              plus(there.employeeTotal(), s.getEmployeeTotal()), plus(there.employerTotal(), s.getEmployerTotal()),
+              plus(there.otherTotal(), s.getOtherTotal())));
+    }
+    List<TfrCheck.FundRow> rows = new ArrayList<>();
+    List<TfrCheck.FundOther> others = new ArrayList<>();
+    for (PensionFundMovement m : fundMovements.findAllByOrderByDayAscIdAsc()) {
+      boolean pending = m.getKind() == com.rondinella.moneymanageapi.pension.PensionStatementPdf.Kind.PENDING;
+      if (pending && lastYear.getOrDefault(m.getFundId(), m.getStatementYear()) > m.getStatementYear()) {
+        continue;
+      }
+      if (m.getTfr().signum() != 0) {
+        rows.add(new TfrCheck.FundRow(m.getDay(), m.getTfr(), pending));
+      }
+      others.add(new TfrCheck.FundOther(m.getDay(), m.getEmployee(), m.getEmployer(), m.getOther(), m.getFees()));
+    }
+    java.util.NavigableMap<YearMonth, BigDecimal> tfr = new TreeMap<>();
+    Set<YearMonth> months = new HashSet<>();
+    for (Payslip p : all) {
+      YearMonth m = YearMonth.of(p.getYear(), p.getMonth());
+      months.add(m);
+      if (p.getTfrToFund() != null && p.getTfrToFund().signum() > 0) {
+        tfr.merge(m, p.getTfrToFund(), BigDecimal::add);
+      }
+    }
+    return TfrCheck.of(tfr, months, rows, others, new ArrayList<>(byYear.values()));
+  }
+
+  private static LocalDate min(LocalDate a, LocalDate b) {
+    return a == null ? b : b == null || a.isBefore(b) ? a : b;
+  }
+
+  private static LocalDate max(LocalDate a, LocalDate b) {
+    return a == null ? b : b == null || a.isAfter(b) ? a : b;
+  }
+
+  private static BigDecimal plus(BigDecimal a, BigDecimal b) {
+    return a == null ? b : b == null ? a : a.add(b);
   }
 
   /**

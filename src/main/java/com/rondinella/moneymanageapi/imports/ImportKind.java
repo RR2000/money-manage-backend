@@ -28,6 +28,8 @@ public enum ImportKind {
   HYPE_LIST("/api/imports/hype/statements", null, "files", true, false, true, true, ".pdf"),
   PAYSLIP("/api/salary/import", null, "files", false, false, true, true, ".pdf"),
   TAX_CERTIFICATE("/api/salary/import", null, "files", false, false, true, true, ".pdf"),
+  /** the fund is the one named like the statement, or the only one ({@code fundId} to choose another) */
+  PENSION_FUND_STATEMENT("/api/pension-funds/statements", null, "files", false, false, true, true, ".pdf"),
   /** the ISIN is always chosen by the user */
   PRICES("/api/instruments/{isin}/prices", null, null, false, false, true, false, ".csv");
 

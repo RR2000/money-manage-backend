@@ -26,6 +26,14 @@ and tick "sample data", or leave it empty and upload your own files. Every accou
   bank's totals, opening + credits - debits = closing, the opening is the closing of the quarter before; one that does
   not reconcile is listed with its doubtful lines and not imported. The others are merged like a Revolut statement
   (only the missing movements added); the XME Salvadanaio into its own account (default "Intesa Salvadanaio").
+- **Pension fund statements (PDF)**: the yearly "Prospetto delle prestazioni pensionistiche - fase di accumulo" of an
+  open pension fund (`POST /api/pension-funds/statements`, multipart `files`, optional `fundId`, `dryRun`, default
+  `true`): the totals paid in by source, the value and units at the end of the year, every operation (own and employer
+  contributions, TFR, fees, invested, unit value, units). Merge only: a year that is there is never changed, an
+  operation that is there never added twice. The fund is the one asked for, the one named like the statement, or the
+  only one; with none, the real import creates it. `GET /api/salary` then checks the payslips' TFR against what the
+  fund received (`tfrCheck`), by year and month, the differences explained (timing, months not covered, months with no
+  payslip, own and employer contributions and fees on top) and the rest shown as unexplained.
 - **Degiro**: the two exports are read by column name, with Italian or English headers (and the German, Dutch,
   Spanish and French names of the same columns), commas or semicolons, decimal comma or dot. The account statement
   (Account.csv, bank upload `Degiro`) keeps the currency of every row: a dividend in USD stays in USD, nothing is
@@ -393,7 +401,7 @@ The database user must be able to create schemas in its database (one schema per
   never with their message (it can hold amounts or descriptions); SQL errors are not logged. The errors of the
   handler (`NOT_FOUND`, `DATA_CONFLICT`, `BAD_PARAMETER`, `BAD_BODY`, `FILE_TOO_LARGE`, `UNEXPECTED`), of the reset
   link (`LINK_INVALID`), of the imports (`FILE_UNREADABLE` with `bank`, `CSV_EMPTY`, `CSV_UNREADABLE`,
-  `AMOUNT_REQUIRED`) and of the investments page (`CSV_TOO_MANY_LINES` with `max`, `CSV_LINE_INVALID` with `line`,
+  `AMOUNT_REQUIRED`, `PENSION_FUND_CHOICE`) and of the investments page (`CSV_TOO_MANY_LINES` with `max`, `CSV_LINE_INVALID` with `line`,
   `CSV_NO_PRICES`, `ISIN_NOT_FOUND`, `SYMBOL_INVALID`, `SYMBOL_NO_PRICES`, `PRICES_LIMIT`, `PRICES_OFF`) carry a
   `code` next to the English `message`: the web app shows its own words for the code, the message only for a code
   it does not know.
