@@ -75,7 +75,9 @@ public class Salary {
                           BigDecimal tfrToFund, BigDecimal tfrToTreasury, BigDecimal overtime, BigDecimal bonus,
                           BigDecimal thirteenthPay, BigDecimal benefits, BankMatch bank,
                           /** the net pay of the payslips paid on the same day, together (a December and its 13th) */
-                          BigDecimal netOfPayDay) {
+                          BigDecimal netOfPayDay,
+                          /** the monthly pay of the contract that month: no overtime, one-offs, holidays or arrears */
+                          BigDecimal basePay) {
   }
 
   /** a figure of the certificate against the same figure added up from the payslips of its year */
@@ -333,7 +335,7 @@ public class Salary {
           earnings(ls, PayslipPdf.Category.OVERTIME), earnings(ls, PayslipPdf.Category.BONUS),
           earnings(ls, PayslipPdf.Category.THIRTEENTH), figurative(ls, PayslipPdf.Category.BENEFIT),
           p.getPayDay() == null ? null : matches.get(p.getPayDay()),
-          p.getPayDay() == null ? null : netByDay.get(p.getPayDay())));
+          p.getPayDay() == null ? null : netByDay.get(p.getPayDay()), basePay(ls)));
     }
     Map<Integer, TaxCertificate> byYear = new TreeMap<>();
     certificates.findAllByOrderByYearAsc().forEach(c -> byYear.put(c.getYear(), c));
@@ -388,6 +390,20 @@ public class Salary {
   private static BigDecimal earnings(List<PayslipLine> ls, PayslipPdf.Category category) {
     return ls.stream().filter(l -> l.getSection() == PayslipPdf.Section.PAY && l.getCategory() == category)
         .map(PayslipLine::getEarning).filter(Objects::nonNull).reduce(BigDecimal.ZERO, BigDecimal::add);
+  }
+
+  /** words of a line of base pay that is not the monthly pay itself: holidays or leave paid out, arrears */
+  private static final List<String> NOT_MONTHLY = List.of("festivit", "ferie", "r.o.l", "rol ", "permess", "arretrat");
+
+  /**
+   * The monthly pay of the contract: the lines of base pay ("Retribuzione", "Paga base"...) less the ones that pay
+   * out holidays or leave not taken, or arrears of an earlier month. A raise shows here and only here.
+   */
+  static BigDecimal basePay(List<PayslipLine> ls) {
+    return ls.stream().filter(l -> l.getSection() == PayslipPdf.Section.PAY
+            && l.getCategory() == PayslipPdf.Category.BASE && l.getEarning() != null
+            && NOT_MONTHLY.stream().noneMatch(w -> (l.getDescription() + " ").toLowerCase(Locale.ROOT).contains(w)))
+        .map(PayslipLine::getEarning).reduce(BigDecimal.ZERO, BigDecimal::add);
   }
 
   private static BigDecimal figurative(List<PayslipLine> ls, PayslipPdf.Category category) {
