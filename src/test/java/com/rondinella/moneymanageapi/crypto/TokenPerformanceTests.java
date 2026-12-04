@@ -169,4 +169,61 @@ class TokenPerformanceTests {
     assertEquals("ALL", accounts.getLast().source());
     assertNull(new IdentityHashMap<>().get(a));
   }
+
+  private static final String BUSD = "0x00000000000000000000000000000000000000d1";
+  private static final String USDT = "0x00000000000000000000000000000000000000d2";
+  private static final String ROUTER = "0x00000000000000000000000000000000000000f1";
+  private static final LocalDate MAY_12 = LocalDate.of(2021, 5, 12);
+  private static final LocalDate NOV_17 = LocalDate.of(2021, 11, 17);
+
+  /**
+   * One stablecoin swapped for BNB through a router (made-up amounts): the stablecoin goes to the pair, the BNB comes
+   * back from the router. 12/05/2021: 23,800 BUSD for 37.6 BNB, the BUSD already in the wallet; 17/11/2021: 4,500 USDT
+   * in from an exchange (money from outside), then swapped for 7.8 BNB.
+   */
+  private static List<CryptoWalletTransfer> quoteSwaps() {
+    BigInteger e18 = E18;
+    return List.of(
+        t("0x10", BUSD, "IN", BigInteger.valueOf(23800).multiply(e18), OTHER_WALLET, MAY_12),
+        t("0x11", BUSD, "OUT", BigInteger.valueOf(23800).multiply(e18), PAIR, MAY_12),
+        t("0x11", null, "IN", BigInteger.valueOf(376).multiply(e18).divide(BigInteger.TEN), ROUTER, MAY_12),
+        t("0x12", USDT, "IN", BigInteger.valueOf(4500).multiply(e18), EXCHANGE, NOV_17),
+        t("0x13", USDT, "OUT", BigInteger.valueOf(4500).multiply(e18), PAIR, NOV_17),
+        t("0x13", null, "OUT", BigInteger.ZERO, ROUTER, NOV_17),
+        t("0x13", null, "IN", BigInteger.valueOf(78).multiply(e18).divide(BigInteger.TEN), ROUTER, NOV_17));
+  }
+
+  private static Map<String, NavigableMap<LocalDate, BigDecimal>> quotePrices() {
+    return Map.of(
+        "BNB", new TreeMap<>(Map.of(MAY_12, new BigDecimal("520"), NOV_17, new BigDecimal("510"))),
+        "USDT", new TreeMap<>(Map.of(MAY_12, new BigDecimal("0.82"), NOV_17, new BigDecimal("0.88"))),
+        "BUSD", new TreeMap<>(Map.of(MAY_12, new BigDecimal("0.82"), NOV_17, new BigDecimal("0.88"))));
+  }
+
+  @Test
+  void aStablecoinSwappedForBnbIsNeitherMoneyInNorMoneyOut() {
+    TokenPerformance.Result r = TokenPerformance.compute(quoteSwaps(), Map.of(), Map.of(BUSD, "BUSD", USDT, "USDT"),
+        Set.of(WALLET, OTHER_WALLET), quotePrices(), Map.of(), Map.of());
+    // only the USDT from the exchange came from outside: 4,500 at 0.88
+    assertEquals(0, new BigDecimal("3960.00").compareTo(r.flows().inEur()), r.flows().toString());
+    assertEquals(0, r.flows().outEur().signum(), r.flows().toString());
+    assertEquals(1, r.flows().deposits());
+    assertEquals(0, r.flows().withdrawals());
+  }
+
+  @Test
+  void theAccountsOfTheWalletsCountAStablecoinSwapAsATradeToo() {
+    CryptoWallet w = new CryptoWallet();
+    w.setId(1L);
+    w.setChain("BSC");
+    w.setLabel("main");
+    CryptoWalletToken busd = token(BUSD, "BUSD", CryptoWalletToken.Verdict.VALUED);
+    busd.setDecimals(18);
+    CryptoWalletToken usdt = token(USDT, "USDT", CryptoWalletToken.Verdict.VALUED);
+    usdt.setDecimals(18);
+    List<CryptoMovement> m = new ArrayList<>(WalletHistory.movements(w, quoteSwaps(), null,
+        Map.of(BUSD, busd, USDT, usdt), Map.of(BUSD, "BUSD", USDT, "USDT")));
+    assertEquals(List.of("DEPOSIT BUSD", "SELL BUSD", "BUY BNB", "DEPOSIT USDT", "SELL USDT", "BUY BNB"),
+        m.stream().map(x -> x.getKind() + " " + x.getAsset()).toList());
+  }
 }
