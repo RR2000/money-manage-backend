@@ -385,6 +385,12 @@ public final class CryptoPortfolio {
         if (!w.getAsset().equals(d.getAsset()) || w.getSource().equals(d.getSource()) || days < -1 || days > maxDays) {
           continue;
         }
+        // two chain movements are one transfer only in the same transaction (rule 1): units that look alike in two
+        // transactions are two different moves with somebody else (a presale paid by one wallet, BNB from a third
+        // party into another)
+        if (d.getChainTx() != null && w.getChainTx() != null) {
+          continue;
+        }
         BigDecimal diff = w.getUnits().subtract(d.getUnits()).abs();
         if (diff.compareTo(w.getUnits().multiply(share)) <= 0 && (bestDiff == null || diff.compareTo(bestDiff) < 0)) {
           best = w;
