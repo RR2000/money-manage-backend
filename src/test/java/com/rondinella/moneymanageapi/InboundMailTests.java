@@ -119,7 +119,7 @@ class InboundMailTests {
 
   private JsonNode pending() throws Exception {
     return JSON.readTree(mvc.perform(get("/api/inbound-mail/imports").header("Authorization", auth))
-        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
+        .andExpect(status().isOk()).andReturn().getResponse().getContentAsString()).get("mails");
   }
 
   @Test

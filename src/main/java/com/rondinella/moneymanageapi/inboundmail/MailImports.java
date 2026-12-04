@@ -48,6 +48,10 @@ public class MailImports {
                          List<String> skipped, List<FileView> files) {
   }
 
+  /** the import address and the mails whose files wait */
+  public record Pending(String address, List<MailView> mails) {
+  }
+
   public record SettingsView(String address, List<String> senders, String language, boolean doneMail) {
   }
 
@@ -128,12 +132,12 @@ public class MailImports {
     return settings();
   }
 
-  public List<MailView> pending() {
+  public Pending pending() {
     String schema = schema();
-    return store.pendingMails(schema, 50).stream().map(m -> new MailView(m.id(), m.receivedAt(), m.expiresAt(),
+    return new Pending(settings.address(), store.pendingMails(schema, 50).stream().map(m -> new MailView(m.id(), m.receivedAt(), m.expiresAt(),
         m.sender(), m.subject(), !"RECEIVED".equals(m.state()), m.skipped(),
         store.files(schema, m.id()).stream().map(f -> new FileView(f.id(), f.name(), f.size(), f.sha256(), f.status(),
-            f.kind(), f.sure(), f.account(), f.fresh(), f.there(), f.look(), f.outcome(), f.note())).toList())).toList();
+            f.kind(), f.sure(), f.account(), f.fresh(), f.there(), f.look(), f.outcome(), f.note())).toList())).toList());
   }
 
   /** the name and the bytes of a file still waiting; 404 once it is not */

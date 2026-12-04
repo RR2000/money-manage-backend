@@ -17,7 +17,6 @@ import org.springframework.web.bind.annotation.RestController;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
-import java.util.List;
 import java.util.Map;
 
 /**
@@ -68,9 +67,9 @@ public class InboundMailController {
     return imports.update(body);
   }
 
-  /** the mails whose files wait on /import, newest first */
+  /** the import address and the mails whose files wait on /import, newest first */
   @GetMapping("/imports")
-  public List<MailImports.MailView> pending() {
+  public MailImports.Pending pending() {
     return imports.pending();
   }
 
