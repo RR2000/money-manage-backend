@@ -60,7 +60,7 @@ public class DemoGuard extends OncePerRequestFilter {
 
   private static final List<String> UPLOADS = List.of(
       "/api/banks/transactions/*/upload", "/api/brokers/transactions/upload", "/api/brokers/transactions/check",
-      "/api/brokers/transactions/reconcile", "/api/instruments/*/prices");
+      "/api/brokers/transactions/reconcile", "/api/instruments/*/prices", "/api/salary/import");
 
   private static final JsonMapper JSON = JsonMapper.builder().build();
   private static final AntPathMatcher PATHS = new AntPathMatcher();
