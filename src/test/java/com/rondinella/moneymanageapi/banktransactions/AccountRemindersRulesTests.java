@@ -1,21 +1,23 @@
 package com.rondinella.moneymanageapi.banktransactions;
 
+import com.rondinella.moneymanageapi.imports.ImportLog;
 import org.junit.jupiter.api.Test;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 
 import static org.junit.jupiter.api.Assertions.*;
 
-/** Which accounts have the reminder and when it is due. Made-up accounts. */
+/** When the reminder of an account is due. Made-up accounts. */
 class AccountRemindersRulesTests {
 
   private static final LocalDate TODAY = LocalDate.of(2030, 6, 30);
 
-  private static MoneyAccounts.Summary account(long fileRows, long manualRows, long bankRows, boolean linked,
-                                               boolean derived, LocalDate last) {
-    return new MoneyAccounts.Summary("Conto", fileRows + manualRows + bankRows, fileRows, manualRows, bankRows,
-        last == null ? null : last.minusYears(1), last, linked, "abc", BigDecimal.TEN, "EUR", derived, null);
+  private static AccountReminders.Fed fed(int daysAgo) {
+    return new AccountReminders.Fed("Conto", TODAY.minusDays(daysAgo));
+  }
+
+  private static ImportLog.Latest imported(int daysAgo) {
+    return new ImportLog.Latest("REVOLUT", TODAY.minusDays(daysAgo).atTime(12, 0).atZone(AccountPages.ZONE).toInstant());
   }
 
   private static AccountReminder chosen(boolean enabled, int days) {
@@ -27,36 +29,40 @@ class AccountRemindersRulesTests {
   }
 
   @Test
-  void onlyAnAccountFedByFilesAloneHasIt() {
-    LocalDate last = TODAY.minusDays(40);
-    assertTrue(AccountReminders.fedByFiles(account(10, 2, 0, false, false, last)));
-    assertFalse(AccountReminders.fedByFiles(account(0, 5, 0, false, false, last)), "manual only");
-    assertFalse(AccountReminders.fedByFiles(account(10, 0, 5, true, false, last)), "a bank is linked");
-    assertFalse(AccountReminders.fedByFiles(account(10, 0, 0, false, true, last)), "derived savings");
-  }
-
-  @Test
   void dueAfterItsDaysOnByDefaultOnlyForAnAccountActiveInTheLastYear() {
-    AccountReminders.Reminder thirty = AccountReminders.of(account(1, 0, 0, false, false, TODAY.minusDays(30)), null,
-        "REVOLUT", TODAY);
+    AccountReminders.Reminder thirty = AccountReminders.of(fed(30), null, null, TODAY);
     assertTrue(thirty.enabled());
     assertFalse(thirty.due(), "30 days is not older than 30");
-    assertTrue(AccountReminders.of(account(1, 0, 0, false, false, TODAY.minusDays(31)), null, null, TODAY).due());
-    AccountReminders.Reminder year = AccountReminders.of(account(1, 0, 0, false, false, TODAY.minusDays(365)), null,
-        null, TODAY);
+    assertNull(thirty.kind());
+    assertTrue(AccountReminders.of(fed(31), null, null, TODAY).due());
+    AccountReminders.Reminder year = AccountReminders.of(fed(365), null, null, TODAY);
     assertTrue(year.enabled() && year.due());
-    AccountReminders.Reminder silent = AccountReminders.of(account(1, 0, 0, false, false, TODAY.minusDays(366)), null,
-        null, TODAY);
+    AccountReminders.Reminder silent = AccountReminders.of(fed(366), null, null, TODAY);
     assertFalse(silent.enabled() || silent.due());
     assertTrue(silent.automatic());
 
-    AccountReminders.Reminder mine = AccountReminders.of(account(1, 0, 0, false, false, TODAY.minusDays(366)),
-        chosen(true, 365), null, TODAY);
+    AccountReminders.Reminder mine = AccountReminders.of(fed(366), chosen(true, 365), null, TODAY);
     assertTrue(mine.enabled() && mine.due());
     assertFalse(mine.automatic());
-    assertFalse(AccountReminders.of(account(1, 0, 0, false, false, TODAY.minusDays(90)), chosen(false, 30), null,
-        TODAY).due(), "switched off");
-    assertFalse(AccountReminders.of(account(1, 0, 0, false, false, TODAY.minusDays(90)), chosen(true, 90), null,
-        TODAY).due());
+    assertFalse(AccountReminders.of(fed(90), chosen(false, 30), null, TODAY).due(), "switched off");
+    assertFalse(AccountReminders.of(fed(90), chosen(true, 90), null, TODAY).due());
+  }
+
+  @Test
+  void theLatestImportCountsEvenWithNothingNewAndTheLaterDayWins() {
+    AccountReminders.Reminder r = AccountReminders.of(fed(80), null, imported(10), TODAY);
+    assertEquals(TODAY.minusDays(10), r.since());
+    assertEquals(TODAY.minusDays(80), r.lastDate());
+    assertEquals(10L, r.daysSince());
+    assertFalse(r.due());
+    assertEquals("REVOLUT", r.kind());
+    // an import older than the newest movement: the movement's day
+    AccountReminders.Reminder older = AccountReminders.of(fed(40), null, imported(50), TODAY);
+    assertEquals(TODAY.minusDays(40), older.since());
+    assertTrue(older.due());
+    // no movement from a file and no import: never due
+    AccountReminders.Reminder none = AccountReminders.of(new AccountReminders.Fed("Conto", null), chosen(true, 1), null, TODAY);
+    assertNull(none.since());
+    assertFalse(none.due());
   }
 }

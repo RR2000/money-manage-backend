@@ -5,21 +5,26 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.sql.Timestamp;
 import java.time.LocalDate;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 /**
- * The reminder to import a new statement: an account fed only by files (no bank linked, not a derived savings account)
- * whose newest movement is older than its days is due. Each account can have it on or off and its own days; without a
- * choice it is on, after {@link #DEFAULT_DAYS} days, for an account with movements in the last {@link #ACTIVE_DAYS}
- * days (an account silent for longer is likely closed, and would only nag). The import kind to offer is the one of the
- * latest import into the account, when the import history has one.
+ * The reminder to import a new statement: an account fed by files (rows from files, no bank linked, not a derived
+ * savings account) is due when it has not been brought up to date for more than its days. Up to date: the later of
+ * its newest movement from a file and its latest import (a statement with nothing new still counts; a movement typed
+ * by hand does not). Each account can have it on or off and its own days; without a choice it is on, after
+ * {@link #DEFAULT_DAYS} days, for an account brought up to date in the last {@link #ACTIVE_DAYS} days (one silent for
+ * longer is likely closed, and would only nag). The import kind to offer is the one of the latest import into the
+ * account, when the import history has one. Light: counts and days by source, no balances.
  */
 @Service
 public class AccountReminders {
@@ -29,54 +34,66 @@ public class AccountReminders {
   public static final int MAX_DAYS = 365;
 
   /**
-   * One account: on or off, after how many days, {@code automatic}: no choice made (the default); its newest day and
-   * how many days ago; {@code due}: on and older than its days; {@code kind}: the import kind of its latest import.
+   * One account: on or off, after how many days, {@code automatic}: no choice made (the default); {@code lastDate}: its
+   * newest movement from a file, {@code lastImport}: the day of its latest import (null: none in the history),
+   * {@code since}: the later of the two and {@code daysSince} how many days ago; {@code due}: on and older than its
+   * days; {@code kind}: the import kind of its latest import.
    */
   public record Reminder(String accountId, String account, boolean enabled, int days, boolean automatic,
-                         LocalDate lastDate, Long daysSince, boolean due, String kind) {
+                         LocalDate lastDate, LocalDate lastImport, LocalDate since, Long daysSince, boolean due,
+                         String kind) {
   }
 
-  /** a choice: on or off, and after how many days (null: the days it has) */
+  /**
+   * A choice: {@code enabled} on or off (required); {@code days} 1 to {@link #MAX_DAYS}, null: the days it has (or the
+   * default). Only the fields given change.
+   */
   public record Choice(Boolean enabled, Integer days) {
   }
 
+  /** what the reminder needs of an account: whether it is fed by files and its newest movement from a file */
+  record Fed(String name, LocalDate lastFile) {
+  }
+
+  private final BankTransactionRepository transactions;
   private final MoneyAccounts accounts;
   private final AccountPages pages;
   private final AccountReminderRepository choices;
   private final ImportLog importLog;
 
-  public AccountReminders(MoneyAccounts accounts, AccountPages pages, AccountReminderRepository choices,
-                          ImportLog importLog) {
+  public AccountReminders(BankTransactionRepository transactions, MoneyAccounts accounts, AccountPages pages,
+                          AccountReminderRepository choices, ImportLog importLog) {
+    this.transactions = transactions;
     this.accounts = accounts;
     this.pages = pages;
     this.choices = choices;
     this.importLog = importLog;
   }
 
-  /** every account fed only by files, by name */
+  /** every account fed by files, by name */
   public List<Reminder> list(LocalDate today) {
     Map<String, AccountReminder> chosen = choices.findAll().stream()
         .collect(Collectors.toMap(AccountReminder::getAccount, Function.identity()));
-    Map<String, String> kinds = importLog.latestKindByAccount();
+    Map<String, ImportLog.Latest> latest = importLog.latestByAccount();
     List<Reminder> out = new ArrayList<>();
-    for (MoneyAccounts.Summary s : accounts.list()) {
-      if (fedByFiles(s)) {
-        out.add(of(s, chosen.get(s.name()), kinds.get(s.name()), today));
-      }
+    for (Fed f : fed().values()) {
+      out.add(of(f, chosen.get(f.name()), latest.get(f.name()), today));
     }
     out.sort(Comparator.comparing(Reminder::account));
     return out;
   }
 
-  /** the user's choice for one account ({@code id}: the id of its page) */
+  /** the user's choice for one account ({@code id}: the id of its page); 409 for an account not fed by files */
   public Reminder choose(String id, Choice choice, LocalDate today) {
     String name = pages.nameOf(id);
     if (choice == null || choice.enabled() == null) {
       throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "ENABLED_MISSING");
     }
-    MoneyAccounts.Summary account = accounts.list().stream().filter(s -> s.name().equals(name)).findFirst()
-        .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND"));
-    if (!fedByFiles(account)) {
+    if (choice.days() != null && (choice.days() < 1 || choice.days() > MAX_DAYS)) {
+      throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "DAYS_OUT_OF_RANGE");
+    }
+    Fed account = fed().get(name);
+    if (account == null) {
       throw new ResponseStatusException(HttpStatus.CONFLICT, "NO_REMINDER");
     }
     AccountReminder r = choices.findById(name).orElseGet(() -> {
@@ -86,26 +103,40 @@ public class AccountReminders {
       return fresh;
     });
     if (choice.days() != null) {
-      if (choice.days() < 1 || choice.days() > MAX_DAYS) {
-        throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "DAYS_OUT_OF_RANGE");
-      }
       r.setDays(choice.days());
     }
     r.setEnabled(choice.enabled());
     choices.save(r);
-    return of(account, r, importLog.latestKindByAccount().get(name), today);
+    return of(account, r, importLog.latestByAccount().get(name), today);
   }
 
-  static boolean fedByFiles(MoneyAccounts.Summary s) {
-    return s.fileRows() > 0 && !s.linked() && !s.derived();
+  /** the accounts fed by files, by name: rows from files, no bank linked, not derived */
+  private Map<String, Fed> fed() {
+    Set<String> linked = accounts.linked();
+    Set<String> derived = accounts.derived();
+    Map<String, Fed> out = new HashMap<>();
+    for (Object[] row : transactions.countByAccountAndSource()) {
+      String name = (String) row[0];
+      if (row[1] == BankTransaction.Source.FILE && !linked.contains(name) && !derived.contains(name)) {
+        Timestamp last = (Timestamp) row[4];
+        out.put(name, new Fed(name, last == null ? null : last.toLocalDateTime().toLocalDate()));
+      }
+    }
+    return out;
   }
 
-  static Reminder of(MoneyAccounts.Summary s, AccountReminder chosen, String kind, LocalDate today) {
-    LocalDate last = s.lastDate();
-    Long since = last == null ? null : ChronoUnit.DAYS.between(last, today);
+  static Reminder of(Fed f, AccountReminder chosen, ImportLog.Latest latest, LocalDate today) {
+    LocalDate lastImport = latest == null ? null : latest.at().atZone(AccountPages.ZONE).toLocalDate();
+    LocalDate since = later(f.lastFile(), lastImport);
+    Long daysSince = since == null ? null : ChronoUnit.DAYS.between(since, today);
     int days = chosen == null ? DEFAULT_DAYS : chosen.getDays();
-    boolean enabled = chosen != null ? chosen.isEnabled() : since != null && since <= ACTIVE_DAYS;
-    boolean due = enabled && since != null && since > days;
-    return new Reminder(s.id(), s.name(), enabled, days, chosen == null, last, since, due, kind);
+    boolean enabled = chosen != null ? chosen.isEnabled() : daysSince != null && daysSince <= ACTIVE_DAYS;
+    boolean due = enabled && daysSince != null && daysSince > days;
+    return new Reminder(AccountPages.idOf(f.name()), f.name(), enabled, days, chosen == null, f.lastFile(), lastImport,
+        since, daysSince, due, latest == null ? null : latest.kind());
+  }
+
+  private static LocalDate later(LocalDate a, LocalDate b) {
+    return a == null ? b : b == null || a.isAfter(b) ? a : b;
   }
 }

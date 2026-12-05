@@ -9,7 +9,8 @@ import java.util.List;
 public interface ImportLogRepository extends JpaRepository<ImportLogEntry, Long> {
   List<ImportLogEntry> findAllByOrderByAtDescIdDesc(Pageable page);
 
-  /** account and kind of every import that wrote one account, newest first */
-  @Query("SELECT e.account, e.kind FROM ImportLogEntry e WHERE e.account IS NOT NULL ORDER BY e.at DESC, e.id DESC")
-  List<Object[]> accountKindsNewestFirst();
+  /** the latest import into each account: account, kind, when (ties on the moment: every one of them) */
+  @Query("SELECT e.account, e.kind, e.at FROM ImportLogEntry e WHERE e.account IS NOT NULL AND e.at = "
+      + "(SELECT max(f.at) FROM ImportLogEntry f WHERE f.account = e.account) ORDER BY e.id DESC")
+  List<Object[]> latestByAccount();
 }

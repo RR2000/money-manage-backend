@@ -138,11 +138,11 @@ public class MoneyAccounts {
   }
 
   /** the names of the derived savings accounts (their rows are written by DerivedAccounts) */
-  private Set<String> derived() {
+  Set<String> derived() {
     return new java.util.HashSet<>(em.createQuery("SELECT d.name FROM DerivedAccount d", String.class).getResultList());
   }
 
-  private Set<String> linked() {
+  Set<String> linked() {
     return bankAccounts.findAll().stream().map(BankLinkAccount::getMoneyAccount).filter(Objects::nonNull)
         .collect(Collectors.toSet());
   }
