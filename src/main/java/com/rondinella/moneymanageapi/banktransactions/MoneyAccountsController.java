@@ -4,6 +4,7 @@ import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -32,10 +33,24 @@ public class MoneyAccountsController {
 
   private final MoneyAccounts accounts;
   private final AccountPages pages;
+  private final AccountReminders reminders;
 
-  public MoneyAccountsController(MoneyAccounts accounts, AccountPages pages) {
+  public MoneyAccountsController(MoneyAccounts accounts, AccountPages pages, AccountReminders reminders) {
     this.accounts = accounts;
     this.pages = pages;
+    this.reminders = reminders;
+  }
+
+  /** the reminders to import a new statement, of every account fed only by files ({@link AccountReminders}) */
+  @GetMapping("/reminders")
+  public List<AccountReminders.Reminder> reminders() {
+    return reminders.list(LocalDate.now(AccountPages.ZONE));
+  }
+
+  /** the reminder of one account: on or off, after how many days (1 to 365) */
+  @PutMapping("/{id}/reminder")
+  public AccountReminders.Reminder reminder(@PathVariable String id, @RequestBody(required = false) AccountReminders.Choice body) {
+    return reminders.choose(id, body, LocalDate.now(AccountPages.ZONE));
   }
 
   /** the newest movements of every account (at most 50), newest first */

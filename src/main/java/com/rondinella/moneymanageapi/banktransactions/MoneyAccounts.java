@@ -132,6 +132,7 @@ public class MoneyAccounts {
         throw new ResponseStatusException(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND");
       }
       dailyBalances.deleteAllOfAccount(name);
+      em.createQuery("DELETE FROM AccountReminder r WHERE r.account = :a").setParameter("a", name).executeUpdate();
       return new Deleted(name, rows);
     });
   }
