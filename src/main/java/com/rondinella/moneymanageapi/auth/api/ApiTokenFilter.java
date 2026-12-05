@@ -55,13 +55,15 @@ public class ApiTokenFilter extends OncePerRequestFilter {
 
   /**
    * Session only (method null: any method): the account's email and settings, linking the single sign-on, starting
-   * or removing a bank connection (consent). GET /api/account (what the account is) stays readable. There is no
-   * password change or account deletion endpoint; when one comes, it goes in here.
+   * or removing a bank connection (consent), the import by e-mail (who may send files in, and the files themselves).
+   * GET /api/account (what the account is) stays readable. There is no password change or account deletion endpoint;
+   * when one comes, it goes in here. The Worker's POST /api/inbound-mail carries no token: its HMAC is checked instead.
    */
   private static final List<Rule> SESSION_ONLY_RULES = List.of(
       new Rule(null, "/api/account/**"),
       new Rule(HttpMethod.POST, "/api/banking/links"),
-      new Rule(HttpMethod.DELETE, "/api/banking/links/**"));
+      new Rule(HttpMethod.DELETE, "/api/banking/links/**"),
+      new Rule(null, "/api/inbound-mail/**"));
 
   /**
    * POSTs that only read: searches with their query in the body (the movements' text, filters and paging), allowed with

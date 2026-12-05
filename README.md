@@ -66,6 +66,25 @@ and tick "sample data", or leave it empty and upload your own files. Every accou
   apart; more rows than movements = ambiguous, counted, nothing added); the bank's balance rebuilds the balance history.
   A rate limit of the bank pauses the link for 6 hours; a consent about to end sends one mail 7 days before (if mail
   is on and the account has an email). Every movement says where it comes from (`source`: `FILE`, `MANUAL`, `BANK`).
+- **Import by e-mail** (optional, one user: `MONEY_INBOUND_MAIL_USER`; off unless `MONEY_INBOUND_MAIL_SECRET`, at least
+  32 characters, and `MONEY_INBOUND_MAIL_ADDRESS` are set too): the exports sent to the import address
+  (money@raoulrondinella.dev) wait on the import page, nothing written. A Cloudflare Email Worker (`money-mail`, in the
+  homelab repo) checks the mail and posts it to `POST /api/inbound-mail` (no login: `application/octet-stream`, a JSON
+  line then the bytes of the attachments, signed with HMAC-SHA256 over the recipient, the envelope sender, From, the
+  hash of Cloudflare's `Authentication-Results` and the hash of the body, headers `X-Money-Mail-Timestamp` and
+  `X-Money-Mail-Signature`; refused out of 5 minutes or seen before). The backend checks again: the import address,
+  DMARC `pass` with a From aligned (DKIM or SPF of the same domain), From among the authorised senders of the user
+  (`GET|PUT /api/inbound-mail/settings` `{"senders","language","doneMail"}`; they start from
+  `MONEY_INBOUND_MAIL_SENDERS`), only PDF, CSV and XLSX (name and content), at most 10 files, 10 MB each, 20 MB in all.
+  Anything else is dropped without a reply. The files are kept in the user's schema for 7 days, then every file
+  goes through `/detect` and the dry run of its kind and the sender gets a reply (Italian or English): files, kinds,
+  accounts, new, already there, to look at, and the link to `/import`; no file money can import: nothing kept, a reply
+  that says so. On the page (`GET /api/inbound-mail/imports`, a file's bytes with
+  `GET /api/inbound-mail/imports/{mail}/files/{file}`) each file is checked and imported like an upload, with the
+  endpoint of its kind; then `POST .../files/{file}/imported` `{"added"}` or `POST .../files/{file}/discard` (or
+  `DELETE /api/inbound-mail/imports/{mail}`) deletes its bytes at once: only name, size and SHA-256 stay. Files not
+  confirmed lose their bytes after 7 days (job every hour). When every file of a mail is done, a "done" mail (can be
+  switched off). The log has counts and codes, never addresses, names of files or anything inside them.
 - **Money accounts**: `GET /api/money-accounts` lists every account with its rows by source, first and last day,
   last balance and currency, and the `id` of its page (12 hex characters of the SHA-256 of the name: the name never
   goes in a URL). `GET /api/money-accounts/{id}` gives balance, this month's money in and out and whether a bank
