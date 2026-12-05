@@ -110,6 +110,20 @@ public class ImportLog {
         .toList();
   }
 
+  /** the latest import into one account: its kind and when */
+  public record Latest(String kind, Instant at) {
+  }
+
+  /** the latest import into each account (only the imports that wrote one account) */
+  @Transactional(readOnly = true)
+  public java.util.Map<String, Latest> latestByAccount() {
+    java.util.Map<String, Latest> out = new java.util.HashMap<>();
+    for (Object[] row : entries.latestByAccount()) {
+      out.putIfAbsent((String) row[0], new Latest((String) row[1], (Instant) row[2]));
+    }
+    return out;
+  }
+
   /** at most {@code max} characters, never half of a surrogate pair */
   static String cut(String s, int max) {
     if (s == null || s.length() <= max) {

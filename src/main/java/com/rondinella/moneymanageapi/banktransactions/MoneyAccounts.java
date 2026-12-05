@@ -132,16 +132,17 @@ public class MoneyAccounts {
         throw new ResponseStatusException(HttpStatus.NOT_FOUND, "ACCOUNT_NOT_FOUND");
       }
       dailyBalances.deleteAllOfAccount(name);
+      em.createQuery("DELETE FROM AccountReminder r WHERE r.account = :a").setParameter("a", name).executeUpdate();
       return new Deleted(name, rows);
     });
   }
 
   /** the names of the derived savings accounts (their rows are written by DerivedAccounts) */
-  private Set<String> derived() {
+  Set<String> derived() {
     return new java.util.HashSet<>(em.createQuery("SELECT d.name FROM DerivedAccount d", String.class).getResultList());
   }
 
-  private Set<String> linked() {
+  Set<String> linked() {
     return bankAccounts.findAll().stream().map(BankLinkAccount::getMoneyAccount).filter(Objects::nonNull)
         .collect(Collectors.toSet());
   }
