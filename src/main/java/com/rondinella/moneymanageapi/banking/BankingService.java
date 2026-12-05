@@ -273,9 +273,9 @@ public class BankingService {
     }
     String schema = TenantContext.schemaOf(p.userId());
     BankLink link = TenantContext.runAs(schema, () -> withLock(schema, () -> saveLink(p, session, fullHistory)));
-    log.info("Open banking: link {} with {} account(s){}", link.getId(), session.accounts().size(),
-        fullHistory ? ", whole history" : "");
-    syncLater(schema, link.getId(), null, psu, fullHistory);
+    log.info("Open banking: link {} with {} account(s), {} without uid{}", link.getId(), session.accounts().size(),
+        session.withoutUid(), fullHistory ? ", whole history" : "");
+    syncLater(schema, link.getId(), null, psu, fullHistory, SyncRun.Trigger.CONSENT, session.withoutUid());
     return true;
   }
 
@@ -369,7 +369,7 @@ public class BankingService {
       }
       accounts.save(account);
       if (name != null) {
-        syncLater(schema, account.getLinkId(), account.getId(), psu, false);
+        syncLater(schema, account.getLinkId(), account.getId(), psu, false, SyncRun.Trigger.ACCOUNT, 0);
       }
       return accountView(account);
     });
@@ -404,13 +404,20 @@ public class BankingService {
   /** Manual sync of every link, with the headers of the user who is there. */
   public SyncResult syncNow(Psu psu) {
     String schema = TenantContext.current();
-    Counts counts = withLock(schema, () -> {
-      Counts total = new Counts(0, 0, 0);
-      for (BankLink link : links.findAllByOrderByIdAsc()) {
-        total = total.plus(syncLink(link, null, psu, false));
-      }
-      return total;
-    });
+    SyncRun run = new SyncRun(SyncRun.Trigger.MANUAL);
+    long start = System.nanoTime();
+    Counts counts;
+    try {
+      counts = withLock(schema, () -> {
+        Counts total = new Counts(0, 0, 0);
+        for (BankLink link : links.findAllByOrderByIdAsc()) {
+          total = total.plus(syncLink(link, null, psu, false, run));
+        }
+        return total;
+      });
+    } finally {
+      logRun(run, start);
+    }
     return new SyncResult(counts.imported(), counts.matched(), counts.ambiguous(), links());
   }
 
@@ -420,16 +427,19 @@ public class BankingService {
     if (!settings.enabled()) {
       return;
     }
+    SyncRun run = new SyncRun(SyncRun.Trigger.SCHEDULED);
+    long start = System.nanoTime();
     for (Long userId : settings.users()) {
       Optional<User> user = users.findById(userId);
       if (user.isEmpty()) {
         continue;
       }
+      run.user();
       String schema = TenantContext.schemaOf(userId);
       try {
         TenantContext.runAs(schema, () -> withLock(schema, () -> {
           for (BankLink link : links.findAllByOrderByIdAsc()) {
-            syncLink(link, null, null, false);
+            syncLink(link, null, null, false, run);
           }
           expiryMails(user.get());
           return null;
@@ -438,18 +448,26 @@ public class BankingService {
         log.error("Open banking: scheduled sync failed for a user ({})", e.getClass().getName());
       }
     }
+    logRun(run, start);
   }
 
-  private void syncLater(String schema, Long linkId, Long onlyAccountId, Psu psu, boolean bankWins) {
+  /** withoutUid: accounts the bank gave without a uid, never saved, so only the run right after the consent knows. */
+  private void syncLater(String schema, Long linkId, Long onlyAccountId, Psu psu, boolean bankWins,
+                         SyncRun.Trigger trigger, int withoutUid) {
     try {
       syncExecutor.execute(() -> {
+        SyncRun run = new SyncRun(trigger);
+        run.withoutUid(withoutUid);
+        long start = System.nanoTime();
         try {
           TenantContext.runAs(schema, () -> withLock(schema, () -> {
-            links.findById(linkId).ifPresent(link -> syncLink(link, onlyAccountId, psu, bankWins));
+            links.findById(linkId).ifPresent(link -> syncLink(link, onlyAccountId, psu, bankWins, run));
             return null;
           }));
         } catch (RuntimeException e) {
           log.error("Open banking: first import failed ({})", e.getClass().getName());
+        } finally {
+          logRun(run, start);
         }
       });
     } catch (RuntimeException e) {
@@ -457,23 +475,30 @@ public class BankingService {
     }
   }
 
-  /** One link, in the current schema, under the user's lock. Errors end up in the link, not in an exception. */
-  private Counts syncLink(BankLink link, Long onlyAccountId, Psu psu, boolean bankWins) {
+  /**
+   * One link, in the current schema, under the user's lock. Errors end up in the link, not in an exception. Every
+   * bank account of the link (or only onlyAccountId) is counted in the run.
+   */
+  private Counts syncLink(BankLink link, Long onlyAccountId, Psu psu, boolean bankWins, SyncRun run) {
     Instant now = clock.instant();
     Counts total = new Counts(0, 0, 0);
-    if (expireIfOver(link) || link.getStatus() != BankLink.Status.ACTIVE) {
-      return total;
-    }
-    if (link.getRetryAfter() != null && link.getRetryAfter().isAfter(now)) {
+    run.link();
+    List<BankLinkAccount> linkAccounts = accounts.findByLinkIdOrderByIdAsc(link.getId()).stream()
+        .filter(a -> onlyAccountId == null || onlyAccountId.equals(a.getId())).toList();
+    if (expireIfOver(link) || link.getStatus() != BankLink.Status.ACTIVE
+        || link.getRetryAfter() != null && link.getRetryAfter().isAfter(now)) {
+      linkAccounts.forEach(a -> run.skipped());
       return total;
     }
     String error = null;
     boolean stop = false;
-    for (BankLinkAccount account : accounts.findByLinkIdOrderByIdAsc(link.getId())) {
+    for (BankLinkAccount account : linkAccounts) {
       if (stop) {
-        break;
+        run.skipped();
+        continue;
       }
-      if (onlyAccountId != null && !onlyAccountId.equals(account.getId())) {
+      if (account.getUid() == null || account.getUid().isBlank()) {
+        run.withoutUid(1);
         continue;
       }
       try {
@@ -483,10 +508,14 @@ public class BankingService {
             balance(account, psu);
             accounts.save(account);
           }
+          run.skipped();
           continue;
         }
-        total = total.plus(syncAccount(account, psu, bankWins));
+        Counts counts = syncAccount(account, psu, bankWins);
+        run.imported(counts.imported(), counts.matched(), counts.ambiguous());
+        total = total.plus(counts);
       } catch (EnableBankingException e) {
+        run.failed();
         log.warn("Open banking: link {}: {}", link.getId(), e.getMessage());
         error = e.code();
         if (e.sessionOver()) {
@@ -497,6 +526,7 @@ public class BankingService {
           stop = true;
         }
       } catch (IOException | RuntimeException e) {
+        run.failed();
         log.warn("Open banking: link {}: {}", link.getId(), e.getClass().getName());
         error = "SYNC_FAILED";
       }
@@ -508,9 +538,13 @@ public class BankingService {
       link.setLastAmbiguous(total.ambiguous());
     }
     links.save(link);
-    log.info("Open banking: link {} synced, {} new, {} matched, {} ambiguous", link.getId(), total.imported(),
+    log.debug("Open banking: link {} synced, {} new, {} matched, {} ambiguous", link.getId(), total.imported(),
         total.matched(), total.ambiguous());
     return total;
+  }
+
+  private static void logRun(SyncRun run, long startNanos) {
+    log.info("{}", run.line(Duration.ofNanos(System.nanoTime() - startNanos)));
   }
 
   private Counts syncAccount(BankLinkAccount account, Psu psu, boolean bankWins) throws IOException {

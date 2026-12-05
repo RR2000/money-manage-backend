@@ -103,6 +103,8 @@ class BankingTests {
   /** continuation_key (or "" for the first page) -> page of /transactions */
   static final Map<String, String> PAGES = Collections.synchronizedMap(new HashMap<>());
   static final AtomicReference<String> BALANCES = new AtomicReference<>();
+  /** More accounts in the answer of /sessions, after the one with UID (each starting with a comma). */
+  static final AtomicReference<String> MORE_ACCOUNTS = new AtomicReference<>("");
   /** Next error of the data endpoints: status and Enable Banking error code. */
   static final AtomicReference<String[]> ERROR = new AtomicReference<>();
   /** The application refused (wrong key or app id, app not active): every request is a 401 with only a message. */
@@ -189,8 +191,8 @@ class BankingTests {
       case "/auth" -> reply(ex, 200, "{\"url\":\"https://bank.example.org/consent\",\"authorization_id\":\"a-1\"}");
       case "/sessions" -> reply(ex, 200, """
           {"session_id":"%s","accounts":[{"account_id":{"iban":"%s"},"uid":"%s","identification_hash":"idh-fake-1",
-            "currency":"EUR","name":"Conto finto"}],"aspsp":{"name":"Banca Finta","country":"IT"},
-           "access":{"valid_until":"%s"}}""".formatted(SESSION_ID, IBAN, UID,
+            "currency":"EUR","name":"Conto finto"}%s],"aspsp":{"name":"Banca Finta","country":"IT"},
+           "access":{"valid_until":"%s"}}""".formatted(SESSION_ID, IBAN, UID, MORE_ACCOUNTS.get(),
           Instant.now().plus(Duration.ofDays(90)).toString()));
       case "/accounts/" + UID + "/balances" -> reply(ex, 200, BALANCES.get() != null ? BALANCES.get() : """
           {"balances":[{"name":"x","balance_amount":{"currency":"EUR","amount":"1000.00"},"balance_type":"ITAV",
@@ -282,6 +284,7 @@ class BankingTests {
     SEEN.clear();
     PAGES.clear();
     BALANCES.set(null);
+    MORE_ACCOUNTS.set("");
     ERROR.set(null);
     APP_REFUSED.set(false);
     if (alice == null) {
@@ -534,6 +537,45 @@ class BankingTests {
     assertNull(scheduled.headers().get("psu-ip-address"));
     assertNull(scheduled.headers().get("psu-user-agent"));
     assertEquals("BANK", jdbc.queryForObject("SELECT DISTINCT source FROM " + SCHEMA + ".bank_transaction", String.class));
+  }
+
+  /** The INFO lines that end the sync runs, in order. */
+  private static List<String> runLines(CapturedOutput output) {
+    return output.getAll().lines().filter(l -> l.contains("Open banking sync run: "))
+        .map(l -> l.substring(l.indexOf("Open banking sync run: "))).toList();
+  }
+
+  @Test
+  void everySyncRunEndsWithOneLineOfCountsOnlyAlsoForAccountsWithoutUid(CapturedOutput output) throws Exception {
+    String otherIban = "IT02L1234512345123456789012";
+    MORE_ACCOUNTS.set((",{\"account_id\":{\"iban\":\"%s\"},\"identification_hash\":\"idh-fake-2\",\"currency\":\"EUR\","
+        + "\"name\":\"Conto senza uid\"}").formatted(otherIban));
+    PAGES.put("", page(null, tx("ref-s1", "77.70", "CRDT", "2026-11-02", "Rimborso finto"),
+        tx("ref-s2", "8.80", "DBIT", "2026-11-03", "Pizza finta")));
+    long accountId = link();
+    assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM " + SCHEMA + ".bank_link_account", Integer.class),
+        "an account without uid cannot be read: not saved");
+    associate(accountId, "Conto_righe");
+    json(post("/api/banking/sync"));
+    bankingService.scheduledSync();
+
+    List<String> lines = runLines(output);
+    assertEquals(4, lines.size(), String.join(" | ", lines));
+    for (String line : lines) {
+      assertTrue(com.rondinella.moneymanageapi.banking.SyncRunTests.COUNTS_ONLY.matcher(line).matches(), line);
+      for (String secret : List.of(IBAN, otherIban, UID, SESSION_ID, "idh-fake", "Conto finto",
+          "Conto senza uid", "Conto_righe", "Banca Finta", "77.70", "8.80", "Rimborso", "Pizza", "ref-s")) {
+        assertFalse(line.contains(secret), secret + " in " + line);
+      }
+    }
+    // the consent: two accounts from the bank, one without uid, the other without a money account yet
+    assertTrue(lines.get(0).matches(".*trigger=consent links=1 accounts=2 imported=0 withoutUid=1 skipped=1 failed=0"
+        + " newMovements=0 .*"), lines.get(0));
+    // the money account given: its first import
+    assertTrue(lines.get(1).matches(".*trigger=account links=1 accounts=1 imported=1 withoutUid=0 skipped=0 failed=0"
+        + " newMovements=2 matched=0 ambiguous=0 durationMs=[0-9]+"), lines.get(1));
+    assertTrue(lines.get(2).matches(".*trigger=manual links=1 accounts=1 imported=1 .* newMovements=0 .*"), lines.get(2));
+    assertTrue(lines.get(3).matches(".*trigger=scheduled users=1 links=1 accounts=1 imported=1 .*"), lines.get(3));
   }
 
   @Test

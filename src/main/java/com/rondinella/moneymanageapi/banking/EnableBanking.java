@@ -46,7 +46,8 @@ public class EnableBanking {
   public record Account(String uid, String identificationHash, String iban, String name, String currency) {
   }
 
-  public record Session(String sessionId, Instant validUntil, List<Account> accounts) {
+  /** accounts: those with a uid; withoutUid: how many more the bank gave without one (they cannot be read). */
+  public record Session(String sessionId, Instant validUntil, List<Account> accounts, int withoutUid) {
   }
 
   public record Balance(BigDecimal amount, String currency, String type, LocalDate date) {
@@ -118,11 +119,14 @@ public class EnableBanking {
     ObjectNode body = json.createObjectNode().put("code", code);
     JsonNode s = call("POST", "/sessions", "/sessions", body, psu);
     List<Account> accounts = new ArrayList<>();
+    int withoutUid = 0;
     for (JsonNode a : s.path("accounts")) {
       String uid = text(a, "uid");
       if (uid != null) {
         accounts.add(new Account(uid, text(a, "identification_hash"), text(a.path("account_id"), "iban"),
             text(a, "name"), text(a, "currency")));
+      } else {
+        withoutUid++;
       }
     }
     String sessionId = text(s, "session_id");
@@ -136,7 +140,7 @@ public class EnableBanking {
     } catch (RuntimeException e) {
       // keep the one asked for
     }
-    return new Session(sessionId, until, accounts);
+    return new Session(sessionId, until, accounts, withoutUid);
   }
 
   public void deleteSession(String sessionId, Psu psu) throws IOException {
