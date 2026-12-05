@@ -45,7 +45,7 @@ public class InboundMailConfig {
 
   /**
    * The check of a mail (detect and dry run of every file, then the reply) runs after the Worker has its answer: one
-   * thread, at most 20 waiting; beyond that a mail stays RECEIVED, its files still on /import.
+   * thread, at most 20 waiting; beyond that a mail is not checked, its files still on /import to look at by hand.
    */
   @Bean(destroyMethod = "shutdown")
   ExecutorService inboundMailExecutor() {
@@ -55,6 +55,7 @@ public class InboundMailConfig {
           t.setDaemon(true);
           return t;
         },
-        (r, executor) -> log.warn("Import by e-mail: check queue full, one mail left unchecked"));
+        // InboundMail catches it: the mail is marked checked, its files to look at by hand
+        new ThreadPoolExecutor.AbortPolicy());
   }
 }

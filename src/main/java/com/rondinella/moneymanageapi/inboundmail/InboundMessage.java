@@ -80,11 +80,13 @@ public record InboundMessage(String recipient, String envelopeFrom, String from,
     if (meta == null || !meta.isObject() || meta.path("v").asInt(0) != VERSION) {
       throw new BadMessage("version");
     }
-    String recipient = text(meta, "recipient", 320);
-    String envelopeFrom = text(meta, "envelopeFrom", 320);
-    String from = text(meta, "from", 320);
+    // the signed fields exactly as the Worker signed them: never cut or cleaned here (the signature would no longer
+    // match); the JSON line is at most MAX_META anyway
+    String recipient = signed(meta, "recipient", 320);
+    String envelopeFrom = signed(meta, "envelopeFrom", 320);
+    String from = signed(meta, "from", 320);
     String subject = text(meta, "subject", 1000);
-    String auth = text(meta, "authResults", 8000);
+    String auth = signed(meta, "authResults", MAX_META);
     if (recipient.isEmpty() || from.isEmpty()) {
       throw new BadMessage("addresses");
     }
@@ -158,6 +160,16 @@ public record InboundMessage(String recipient, String envelopeFrom, String from,
       }
     }
     return true;
+  }
+
+  /** a signed field as it is; too long, or an address with control characters: not a mail of the Worker */
+  private static String signed(JsonNode node, String field, int max) throws BadMessage {
+    JsonNode v = node.get(field);
+    String s = v == null || !v.isString() ? "" : v.asString();
+    if (s.length() > max || (max <= 320 && s.chars().anyMatch(Character::isISOControl))) {
+      throw new BadMessage(field);
+    }
+    return s;
   }
 
   private static String text(JsonNode node, String field, int max) {

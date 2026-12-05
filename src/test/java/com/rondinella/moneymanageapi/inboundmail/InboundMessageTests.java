@@ -79,6 +79,21 @@ class InboundMessageTests {
   }
 
   @Test
+  void longOrUnusualAuthenticationResultsAreVerifiedAsSigned() throws Exception {
+    // many DKIM and ARC results, with a tab inside: checked as the Worker signed them, nothing cut or cleaned
+    String auth = MailRequests.AUTH_PASS + ";\tdkim=pass header.d=example.org" + " arc=pass".repeat(1200);
+    assertTrue(auth.length() > 8000);
+    MailRequests.Request r = MailRequests.mail().auth(auth).file("a.csv", "1,2\n").signed(NOW);
+    InboundMessage m = InboundMessage.parse(r.body());
+    assertEquals(auth, m.authResults());
+    assertEquals(MailSignature.Verdict.OK, new MailSignature(MailRequests.SECRET).verify(r.timestamp(), r.signature(),
+        m, NOW));
+    // an address longer than an address can be: not a mail of the Worker
+    assertThrows(InboundMessage.BadMessage.class, () -> parse(MailRequests.mail().from("a".repeat(320) + "@x.org")
+        .file("a.csv", "1,2\n")));
+  }
+
+  @Test
   void aSignatureOutsideTheWindowOrWrongIsRefused() throws Exception {
     MailRequests.Mail mail = MailRequests.mail().file("a.csv", "1,2\n");
     MailSignature sig = new MailSignature(MailRequests.SECRET);

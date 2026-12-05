@@ -62,6 +62,14 @@ class ApiTokenRulesTests {
       assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("POST", "/api/banking/links", w));
       assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("DELETE", "/api/banking/links/7", w));
       assertEquals(Optional.empty(), ApiTokenFilter.refusal("GET", "/api/account", w));
+      // the import by e-mail: its senders and the files waiting
+      assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("GET", "/api/inbound-mail/settings", w));
+      assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("PUT", "/api/inbound-mail/settings", w));
+      assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("GET", "/api/inbound-mail/imports", w));
+      assertEquals(Optional.of("API_SESSION_ONLY"),
+          ApiTokenFilter.refusal("GET", "/api/inbound-mail/imports/1/files/2", w));
+      assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("DELETE", "/api/inbound-mail/imports/1", w));
+      assertEquals(Optional.of("API_SESSION_ONLY"), ApiTokenFilter.refusal("POST", "/api/inbound-mail", w));
     }
   }
 }

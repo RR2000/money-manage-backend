@@ -116,7 +116,9 @@ public class MailImports {
     List<String> senders = now.senders();
     if (u.senders() != null) {
       senders = u.senders().stream().map(InboundMailSettings::lower).filter(s -> !s.isEmpty()).distinct().toList();
-      if (senders.size() > MAX_SENDERS || senders.stream().anyMatch(s -> s.length() > 254 || !ADDRESS.matcher(s).matches())) {
+      // stored one per line in VARCHAR(2000) (V36)
+      if (senders.size() > MAX_SENDERS || String.join("\n", senders).length() > 2000
+          || senders.stream().anyMatch(s -> s.length() > 254 || !ADDRESS.matcher(s).matches())) {
         throw new ApiError(HttpStatus.BAD_REQUEST, "MAIL_SENDERS", "MAIL_SENDERS", Map.of("max", MAX_SENDERS));
       }
     }
@@ -158,12 +160,18 @@ public class MailImports {
     resolve(mailId, fileId, "DISCARDED", null);
   }
 
-  /** every file still waiting of the mail discarded */
+  /**
+   * every file still waiting of the mail discarded; if some were imported before, the mail is done: the "done" mail,
+   * as after the last file imported
+   */
   public void discardAll(long mailId) {
     String schema = schema();
     store.mail(schema, mailId).orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND));
     int n = store.discardAll(schema, mailId, clock.instant());
     log.info("Import by e-mail: mail {} discarded, {} files deleted", mailId, n);
+    if (n > 0) {
+      doneMail(schema, mailId);
+    }
   }
 
   private void resolve(long mailId, long fileId, String status, Integer added) {

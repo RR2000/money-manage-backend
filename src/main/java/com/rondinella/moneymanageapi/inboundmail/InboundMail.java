@@ -10,6 +10,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.beans.factory.annotation.Qualifier;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
@@ -168,12 +170,57 @@ public class InboundMail {
       return new Answer(HttpStatus.ACCEPTED, "DUPLICATE");
     }
     log.info("Import by e-mail: mail {} received, {} files kept, {} skipped", id.get(), taken.size(), skipped.size());
-    try {
-      executor.execute(() -> check(schema, id.get(), m.from(), m.subject()));
-    } catch (RejectedExecutionException e) {
-      log.warn("Import by e-mail: mail {} left unchecked, its files wait on the page all the same", id.get());
-    }
+    queue(schema, id.get(), m.from(), m.subject());
     return new Answer(HttpStatus.ACCEPTED, "ACCEPTED");
+  }
+
+  private void queue(String schema, long mailId, String sender, String subject) {
+    try {
+      executor.execute(() -> check(schema, mailId, sender, subject));
+    } catch (RejectedExecutionException e) {
+      log.warn("Import by e-mail: check queue full, mail {} left unchecked, its files wait on the page all the same",
+          mailId);
+      unchecked(schema, mailId);
+    }
+  }
+
+  /**
+   * After a restart: the mails still RECEIVED (their check was queued or running when the server stopped) are checked
+   * again, so that none stays "checking" on the page until it expires.
+   */
+  @EventListener(ApplicationReadyEvent.class)
+  public void checkLeftovers() {
+    if (!settings.enabled()) {
+      return;
+    }
+    try {
+      String schema = settings.schema();
+      for (MailImportStore.Mail mail : store.pendingMails(schema, 100)) {
+        if ("RECEIVED".equals(mail.state())) {
+          queue(schema, mail.id(), mail.sender(), mail.subject());
+        }
+      }
+    } catch (RuntimeException e) {
+      log.warn("Import by e-mail: mails left unchecked not looked for ({})", e.getClass().getSimpleName());
+    }
+  }
+
+  /**
+   * A mail whose check could not run or failed: its files not checked yet are to look at by hand, and the mail is
+   * done checking (the page stops waiting). No reply: the files wait on the page all the same.
+   */
+  private void unchecked(String schema, long mailId) {
+    try {
+      for (MailImportStore.FileRow r : store.files(schema, mailId)) {
+        if (r.outcome() == null) {
+          store.check(schema, r.id(), new MailImportStore.Check(null, false, null, null, null, null,
+              Outcome.LOOK.name(), "CHECK_FAILED"));
+        }
+      }
+      store.setState(schema, mailId, "CHECKED");
+    } catch (RuntimeException e) {
+      log.warn("Import by e-mail: mail {} could not be marked unchecked ({})", mailId, e.getClass().getSimpleName());
+    }
   }
 
   /** every file of the mail detected and dry run, the result kept on its row, then the reply */
@@ -186,6 +233,7 @@ public class InboundMail {
     } catch (RuntimeException e) {
       log.warn("Import by e-mail: check of mail {} failed ({}): its files wait on the page all the same", mailId,
           e.getClass().getSimpleName());
+      unchecked(schema, mailId);
     }
   }
 

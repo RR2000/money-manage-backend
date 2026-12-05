@@ -2,6 +2,7 @@ package com.rondinella.moneymanageapi;
 
 import com.rondinella.moneymanageapi.auth.mail.Mailer;
 import com.rondinella.moneymanageapi.imports.ImportFiles;
+import com.rondinella.moneymanageapi.inboundmail.InboundMail;
 import com.rondinella.moneymanageapi.inboundmail.MailImports;
 import com.rondinella.moneymanageapi.inboundmail.MailRequests;
 import com.rondinella.moneymanageapi.inboundmail.MailSignature;
@@ -64,6 +65,8 @@ class InboundMailTests {
   PasswordEncoder passwords;
   @Autowired
   MailImports imports;
+  @Autowired
+  InboundMail inbound;
   @MockitoBean
   Mailer mailer;
 
@@ -315,6 +318,38 @@ class InboundMailTests {
   }
 
   @Test
+  void discardingTheRestAfterAnImportSendsTheDoneMail() throws Exception {
+    result(MailRequests.mail().file("revolut.csv", ImportFiles.REVOLUT).file("unicredit.csv", ImportFiles.UNICREDIT)
+        .signed(Instant.now()), 202);
+    checked();
+    JsonNode mail = pending().get(0);
+    long mailId = mail.get("id").asLong();
+    mvc.perform(post("/api/inbound-mail/imports/" + mailId + "/files/" + mail.get("files").get(0).get("id").asLong()
+            + "/imported").contentType(MediaType.APPLICATION_JSON).content("{\"added\":2}").header("Authorization", auth))
+        .andExpect(status().isNoContent());
+    mvc.perform(delete("/api/inbound-mail/imports/" + mailId).header("Authorization", auth))
+        .andExpect(status().isNoContent());
+    verify(mailer, timeout(5000)).send(eq(MailRequests.OWNER), contains("importazione fatta"),
+        argThat(t -> t.contains("revolut.csv: importato, 2 aggiunti") && t.contains("unicredit.csv: scartato")));
+  }
+
+  @Test
+  void aMailLeftUncheckedByARestartIsCheckedAtStartup() throws Exception {
+    result(MailRequests.mail().file("revolut.csv", ImportFiles.REVOLUT).signed(Instant.now()), 202);
+    checked();
+    long mailId = pending().get(0).get("id").asLong();
+    // as if the server had stopped before the check
+    jdbc.update("UPDATE " + SCHEMA + ".inbound_mail SET state = 'RECEIVED' WHERE id = ?", mailId);
+    jdbc.update("UPDATE " + SCHEMA + ".inbound_mail_file SET kind = NULL, outcome = NULL WHERE mail_id = ?", mailId);
+    assertFalse(pending().get(0).get("checked").asBoolean());
+    inbound.checkLeftovers();
+    checked();
+    JsonNode file = pending().get(0).get("files").get(0);
+    assertEquals("REVOLUT", file.get("kind").asString());
+    assertEquals("NEW", file.get("outcome").asString());
+  }
+
+  @Test
   void theSettingsAreTheOwnersAndOnlyTheirs() throws Exception {
     JsonNode s = JSON.readTree(mvc.perform(get("/api/inbound-mail/settings").header("Authorization", auth))
         .andExpect(status().isOk()).andReturn().getResponse().getContentAsString());
@@ -328,6 +363,13 @@ class InboundMailTests {
         .content("{\"senders\":[\"not an address\"]}")).andExpect(status().isBadRequest());
     mvc.perform(put("/api/inbound-mail/settings").header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
         .content("{\"language\":\"de\"}")).andExpect(status().isBadRequest());
+    // 20 long addresses do not fit the column: 400, not a database error
+    StringBuilder many = new StringBuilder("{\"senders\":[");
+    for (int i = 0; i < 20; i++) {
+      many.append(i == 0 ? "" : ",").append('"').append("a".repeat(200)).append(i).append("@example.org\"");
+    }
+    mvc.perform(put("/api/inbound-mail/settings").header("Authorization", auth).contentType(MediaType.APPLICATION_JSON)
+        .content(many.append("]}").toString())).andExpect(status().isBadRequest());
     // the reply follows the language
     result(MailRequests.mail().skipped("photo.jpg", "TYPE").signed(Instant.now()), 202);
     verify(mailer, timeout(5000)).send(eq(MailRequests.OWNER), contains("no file to import"), anyString());
