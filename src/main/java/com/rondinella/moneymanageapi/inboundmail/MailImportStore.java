@@ -15,7 +15,7 @@ import java.util.List;
 import java.util.Optional;
 
 /**
- * The tables of the import by e-mail in a user's schema (V35): plain SQL, so that the bytes of a file are read only
+ * The tables of the import by e-mail in a user's schema (V36): plain SQL, so that the bytes of a file are read only
  * when asked for and removed with one statement. {@code schema} is always {@code u<id>}, made by TenantContext.
  */
 @Repository
