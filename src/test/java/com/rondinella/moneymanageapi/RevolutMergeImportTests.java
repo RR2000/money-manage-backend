@@ -64,8 +64,13 @@ class RevolutMergeImportTests {
 
   private JsonNode merge(String auth, String accountParam, String value, String product, boolean dryRun, int expected)
       throws Exception {
+    return merge(STATEMENT, auth, accountParam, value, product, dryRun, expected);
+  }
+
+  private JsonNode merge(String file, String auth, String accountParam, String value, String product, boolean dryRun,
+                         int expected) throws Exception {
     var req = multipart("/api/imports/revolut/merge")
-        .file(new MockMultipartFile("file", "statement.csv", "text/csv", STATEMENT.getBytes(StandardCharsets.UTF_8)))
+        .file(new MockMultipartFile("file", "statement.csv", "text/csv", file.getBytes(StandardCharsets.UTF_8)))
         .param(accountParam, value).param("dryRun", String.valueOf(dryRun)).header("Authorization", auth);
     if (product != null) {
       req.param("product", product);
@@ -106,5 +111,59 @@ class RevolutMergeImportTests {
     assertEquals(236.32, page.get("balance").asDouble(), 0.001);
     merge(auth, "newAccount", "Revolut Bills", "Bills (EUR)", true, 409);
     merge(auth, "accountId", "000000000000", null, true, 400);
+  }
+
+  private double balance(String auth, String account) throws Exception {
+    return JSON.readTree(mvc.perform(get("/api/money-accounts/" + AccountPages.idOf(account))
+        .header("Authorization", auth)).andExpect(status().isOk()).andReturn().getResponse().getContentAsString())
+        .get("balance").asDouble();
+  }
+
+  @Test
+  void aRowNewerThanTheAccountMovesTodaysBalanceToTheFiles() throws Exception {
+    String auth = register();
+    merge(auth, "newAccount", "Revolut Bills", "Bills (EUR)", false, 200);
+    assertEquals(236.32, balance(auth, "Revolut Bills"), 0.001);
+    String later = STATEMENT + "\n\"Dec 4, 2026\",To Condominio Esempio,Transfers,-€100.00,€136.32,€0.00,€0.00,€0.00";
+    String id = AccountPages.idOf("Revolut Bills");
+
+    // the dry run checks the balances the account would have: every day of the file, none different
+    JsonNode dry = merge(later, auth, "accountId", id, "Bills (EUR)", true, 200);
+    assertEquals(1, dry.get("fresh").asInt());
+    assertEquals(3, dry.get("balanceDays").asInt());
+    assertEquals(0, dry.get("balanceMismatches").asInt());
+
+    // written: today's balance is the file's last one, the days before stay the statement's
+    JsonNode done = merge(later, auth, "accountId", id, "Bills (EUR)", false, 200);
+    assertEquals(1, done.get("added").asInt());
+    assertEquals(3, done.get("balanceDays").asInt());
+    assertEquals(0, done.get("balanceMismatches").asInt());
+    assertEquals(136.32, balance(auth, "Revolut Bills"), 0.001);
+
+    // again: nothing new, the balances checked against the ones there
+    JsonNode again = merge(later, auth, "accountId", id, "Bills (EUR)", true, 200);
+    assertEquals(0, again.get("fresh").asInt());
+    assertEquals(0, again.get("balanceMismatches").asInt());
+  }
+
+  @Test
+  void rowsBeforeTheNewestOneKeepTodaysBalance() throws Exception {
+    String auth = register();
+    merge(auth, "newAccount", "Revolut Bills", "Bills (EUR)", false, 200);
+    // a movement after the file's last day, then today's balance from the bank
+    movements.add(auth, "[{\"account\":\"Revolut Bills\",\"datetime\":\"2027-01-02T08:00:00\",\"description\":\"Pagamento Esempio\","
+        + "\"amount\":-20.00,\"fee\":0,\"currency\":\"EUR\"}]");
+    mvc.perform(post("/api/banks/transactions/accounts/{name}/balance", "Revolut Bills").header("Authorization", auth)
+        .contentType(MediaType.APPLICATION_JSON).content("{\"amountToday\":116.32}")).andExpect(status().isOk());
+    String middle = STATEMENT.replace("\"Jan 10, 2024\",To Condominio Esempio,Transfers,-€213.68,€236.32",
+        "\"Jan 5, 2024\",Rimborso Esempio,Transfers,€100.00,€550.00,€0.00,€0.00,€0.00\n"
+            + "\"Jan 10, 2024\",To Condominio Esempio,Transfers,-€213.68,€336.32");
+    String id = AccountPages.idOf("Revolut Bills");
+    JsonNode dry = merge(middle, auth, "accountId", id, "Bills (EUR)", true, 200);
+    assertEquals(1, dry.get("fresh").asInt());
+    JsonNode done = merge(middle, auth, "accountId", id, "Bills (EUR)", false, 200);
+    assertEquals(1, done.get("added").asInt());
+    // today's balance is the bank's: the row added is worked into the days before it
+    assertEquals(116.32, balance(auth, "Revolut Bills"), 0.001);
   }
 }

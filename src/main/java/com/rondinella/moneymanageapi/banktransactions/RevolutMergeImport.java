@@ -13,6 +13,7 @@ import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.sql.Timestamp;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -162,13 +163,8 @@ public class RevolutMergeImport {
       }
     }
     int added = 0;
+    BigDecimal today = fresh.isEmpty() ? null : todayAfter(there, rows, wanted, fresh);
     if (!dryRun && !fresh.isEmpty()) {
-      // today's balance of the account stays as it is: the rows added are worked into the balances before it; a new
-      // account takes the balance of the last row of its product in the file
-      BigDecimal today = !there.isEmpty() ? there.getFirst().getCumulativeAmount()
-          : rows.stream().filter(r -> r.product().equalsIgnoreCase(wanted) && r.balance() != null)
-              .max(Comparator.comparing(RevolutMerge::dayOf).thenComparing(RevolutMerge.Row::line))
-              .map(RevolutMerge.Row::balance).orElse(null);
       List<BankTransaction> news = new ArrayList<>();
       for (RevolutMerge.Row r : fresh) {
         BankTransaction t = new BankTransaction();
@@ -201,21 +197,25 @@ public class RevolutMergeImport {
         derived.statementImported(account, estimateFrom, opening);
       }
     }
-    // every day of the file with a balance, against the account's balance at the end of that day (after the merge)
+    // every day of the file with a balance, against the account's balance at the end of that day after the merge: in
+    // a dry run the balances it would have (the rows there and the ones it would add, back from today's balance)
     int days = 0;
     int mismatches = 0;
     Mismatch firstMismatch = null;
-    if (!dryRun && mine.stream().anyMatch(r -> r.balance() != null)) {
+    if (mine.stream().anyMatch(r -> r.balance() != null)) {
       java.util.TreeMap<LocalDate, BigDecimal> expected = new java.util.TreeMap<>();
       mine.forEach(r -> {
         if (r.balance() != null) {
           expected.put(RevolutMerge.dayOf(r).toLocalDate(), r.balance());
         }
       });
-      java.util.TreeMap<LocalDate, BigDecimal> actual = new java.util.TreeMap<>();
-      for (BankTransaction t : transactions.findTransactionByAccountOrderByDatetimeAscIdAsc(account)) {
-        if (t.getDatetime() != null && t.getCumulativeAmount() != null) {
-          actual.put(t.getDatetime().toLocalDateTime().toLocalDate(), t.getCumulativeAmount());
+      java.util.TreeMap<LocalDate, BigDecimal> actual = dryRun ? projected(there, fresh, today)
+          : new java.util.TreeMap<>();
+      if (!dryRun) {
+        for (BankTransaction t : transactions.findTransactionByAccountOrderByDatetimeAscIdAsc(account)) {
+          if (t.getDatetime() != null && t.getCumulativeAmount() != null) {
+            actual.put(t.getDatetime().toLocalDateTime().toLocalDate(), t.getCumulativeAmount());
+          }
         }
       }
       for (java.util.Map.Entry<LocalDate, BigDecimal> e : expected.entrySet()) {
@@ -235,6 +235,76 @@ public class RevolutMergeImport {
         plan.skipped(), fresh.isEmpty() ? null : RevolutMerge.dayOf(fresh.getFirst()).toLocalDate(),
         fresh.isEmpty() ? null : RevolutMerge.dayOf(fresh.getLast()).toLocalDate(), in, out, views(fresh),
         views(plan.ambiguous()), added, estimateFrom, days, mismatches, firstMismatch);
+  }
+
+  /**
+   * Today's balance of the account once {@code fresh} is added, the anchor its balances are worked back from:
+   * <ul>
+   *   <li>a new account: the balance of the file's last row of the product;</li>
+   *   <li>the file reaches the newest day of the account and has balances: its last balance (what the bank says);</li>
+   *   <li>else today's balance as it is, plus the rows added after the newest row there (the ones before it are worked
+   *   into the balances before it).</li>
+   * </ul>
+   * Null when nothing says it (no balance there, none in the file).
+   */
+  static BigDecimal todayAfter(List<BankTransaction> there, List<RevolutMerge.Row> rows, String wanted,
+                               List<RevolutMerge.Row> fresh) {
+    RevolutMerge.Row last = rows.stream().filter(r -> r.product().equalsIgnoreCase(wanted) && r.balance() != null)
+        .max(Comparator.comparing(RevolutMerge::dayOf).thenComparing(RevolutMerge.Row::line)).orElse(null);
+    BankTransaction newest = there.stream().filter(t -> t.getDatetime() != null).findFirst().orElse(null);
+    if (newest == null || newest.getCumulativeAmount() == null) {
+      return last == null ? null : last.balance();
+    }
+    LocalDateTime newestAt = newest.getDatetime().toLocalDateTime();
+    if (last != null && !RevolutMerge.dayOf(last).toLocalDate().isBefore(newestAt.toLocalDate())) {
+      return last.balance();
+    }
+    BigDecimal today = newest.getCumulativeAmount();
+    for (RevolutMerge.Row r : fresh) {
+      if (RevolutMerge.dayOf(r).isAfter(newestAt)) {
+        today = today.add(r.amount());
+      }
+    }
+    return today;
+  }
+
+  /**
+   * The balance at the end of every day the account would have with {@code fresh} added, back from {@code today} as
+   * {@link BankTransactionService#computeCumulativeAmount} works it out (newest first; a row added comes after the
+   * ones there on the same moment, as a new id would). The balances there when nothing is added.
+   */
+  static java.util.TreeMap<LocalDate, BigDecimal> projected(List<BankTransaction> there, List<RevolutMerge.Row> fresh,
+                                                            BigDecimal today) {
+    java.util.TreeMap<LocalDate, BigDecimal> out = new java.util.TreeMap<>();
+    if (fresh.isEmpty() || today == null) {
+      for (BankTransaction t : there) {
+        if (t.getDatetime() != null && t.getCumulativeAmount() != null) {
+          out.putIfAbsent(t.getDatetime().toLocalDateTime().toLocalDate(), t.getCumulativeAmount());
+        }
+      }
+      return out;
+    }
+    record Move(LocalDateTime at, int order, BigDecimal amount) {
+    }
+    List<Move> moves = new ArrayList<>();
+    for (int i = 0; i < there.size(); i++) {
+      BankTransaction t = there.get(i);
+      if (t.getDatetime() != null && t.getAmount() != null) {
+        moves.add(new Move(t.getDatetime().toLocalDateTime(), -i, t.getAmount()));
+      }
+    }
+    for (int i = 0; i < fresh.size(); i++) {
+      moves.add(new Move(RevolutMerge.dayOf(fresh.get(i)), 1 + i, fresh.get(i).amount()));
+    }
+    moves.sort(Comparator.comparing(Move::at).thenComparingInt(Move::order).reversed());
+    BigDecimal cumulative = today;
+    for (int i = 0; i < moves.size(); i++) {
+      if (i > 0) {
+        cumulative = cumulative.subtract(moves.get(i - 1).amount());
+      }
+      out.putIfAbsent(moves.get(i).at().toLocalDate(), cumulative);
+    }
+    return out;
   }
 
   /**

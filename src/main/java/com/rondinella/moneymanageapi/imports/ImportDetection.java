@@ -156,7 +156,7 @@ public class ImportDetection {
       }
     }
     if (account != null && !account.fixed()) {
-      if (account.candidates().size() > 1) {
+      if (account.candidates().size() > 1 && !account.named()) {
         sure = false;
         reason = reason == null ? Reason.SEVERAL_ACCOUNTS : reason;
       } else if (account.name() == null) {

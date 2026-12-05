@@ -195,6 +195,31 @@ class ImportDetectTests {
   }
 
   @Test
+  void aStatementOfOneSectionGoesSurelyIntoTheAccountNamedAfterIt() throws Exception {
+    Account a = register();
+    for (String account : List.of("Revolut", "Revolut Bills", "Revolut NOK")) {
+      movement(a, account);
+    }
+    JsonNode bills = detect(a, List.of(new ImportFiles.Sample("statement.csv",
+        ImportFiles.REVOLUT_BILLS.getBytes(StandardCharsets.UTF_8), null))).get(0);
+    assertEquals("REVOLUT", bills.get("kind").asString());
+    assertEquals("Revolut Bills", bills.get("account").get("name").asString());
+    assertTrue(bills.get("account").get("named").asBoolean());
+    assertTrue(bills.get("sure").asBoolean());
+    assertTrue(bills.get("reason").isNull());
+    // the others still offered
+    assertEquals(List.of("Revolut Bills", "Revolut", "Revolut NOK"), texts(bills.get("account").get("candidates")));
+
+    // the plain export ("Current") with no account named after it: several, the user chooses
+    JsonNode current = detect(a, List.of(new ImportFiles.Sample("revolut.csv",
+        ImportFiles.REVOLUT.getBytes(StandardCharsets.UTF_8), null))).get(0);
+    assertEquals("Revolut", current.get("account").get("name").asString());
+    assertFalse(current.get("account").get("named").asBoolean());
+    assertFalse(current.get("sure").asBoolean());
+    assertEquals("SEVERAL_ACCOUNTS", current.get("reason").asString());
+  }
+
+  @Test
   void theAccountIsGuessedAmongTheUsersAccounts() throws Exception {
     Account a = register();
     for (String account : List.of("Revolut_Current", "Revolut Bills", "Revolut Savings", "Intesa",
@@ -216,7 +241,8 @@ class ImportDetectTests {
         new ImportFiles.Sample("intesa.xlsx", ImportFiles.intesaXlsx(true), null),
         new ImportFiles.Sample("cu.pdf", com.rondinella.moneymanageapi.salary.PayslipFixtures.certificate2025(), null)));
 
-    // several: the one named after the product of the file first; the savings account is not one
+    // several: the one named after the product of the file first; the savings account is not one. The file has one
+    // product only ("Current") and one account is named after it: that one, sure
     JsonNode revolut = files.get(0);
     assertEquals(List.of("Revolut_Current", "Revolut Bills"), texts(revolut.get("account").get("candidates")));
     assertEquals("Revolut_Current", revolut.get("account").get("name").asString());
@@ -224,8 +250,9 @@ class ImportDetectTests {
     assertEquals(AccountPages.idOf("Revolut_Current"), revolut.get("account").get("id").asString());
     assertEquals(List.of(AccountPages.idOf("Revolut_Current"), AccountPages.idOf("Revolut Bills")),
         texts(revolut.get("account").get("candidateIds")));
-    assertFalse(revolut.get("sure").asBoolean());
-    assertEquals("SEVERAL_ACCOUNTS", revolut.get("reason").asString());
+    assertTrue(revolut.get("sure").asBoolean());
+    assertTrue(revolut.get("reason").isNull());
+    assertTrue(revolut.get("account").get("named").asBoolean());
     assertFalse(revolut.get("account").get("fixed").asBoolean());
 
     // one

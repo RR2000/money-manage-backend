@@ -110,6 +110,31 @@ class TfrCheckTests {
   }
 
   @Test
+  void aMonthThatCanStillArriveAfterTheLastStatementIsNotCoveredNotMissing() {
+    // two months late as a rule; on the last day November's arrives and October's not yet: it can come in January
+    TfrCheck.View v = check(
+        Map.of("2030-06", "100.00", "2030-07", "101.00", "2030-08", "102.00", "2030-09", "103.00",
+            "2030-10", "104.00", "2030-11", "110.00"),
+        List.of(row("2030-08-31", "100.00"), row("2030-09-30", "101.00"), row("2030-10-31", "102.00"),
+            row("2030-11-30", "103.00"), row("2030-12-31", "110.00")),
+        List.of(), statement(2030, "600.00"));
+    assertEquals(2, v.usualLag());
+    assertEquals(TfrCheck.MonthStatus.RECEIVED, month(v, "2030-11").status());
+    assertEquals(1, month(v, "2030-11").lag());
+    assertEquals(TfrCheck.MonthStatus.NOT_COVERED, month(v, "2030-10").status());
+    same("104.00", year(v, 2030).notCovered());
+    same("0", year(v, 2030).unexplained());
+    same("0", v.unexplained());
+    // three months late at most: a month whose latest day is still in the statements is missing
+    TfrCheck.View w = check(Map.of("2030-06", "100.00", "2030-07", "101.00", "2030-08", "102.00",
+            "2030-09", "103.00"),
+        List.of(row("2030-08-31", "100.00"), row("2030-10-31", "102.00"), row("2030-11-30", "103.00")),
+        List.of(), statement(2030, "300.00"));
+    assertEquals(TfrCheck.MonthStatus.MISSING, month(w, "2030-07").status());
+    same("101.00", w.unexplained());
+  }
+
+  @Test
   void aPendingRowIsTheMonthOfItsDay() {
     TfrCheck.View v = check(Map.of("2030-11", "100.00", "2030-12", "120.00"),
         List.of(row("2030-12-31", "100.00"), new TfrCheck.FundRow(LocalDate.parse("2030-12-31"), d("120.00"), true)),

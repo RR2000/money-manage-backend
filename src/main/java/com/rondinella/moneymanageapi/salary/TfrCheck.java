@@ -20,7 +20,8 @@ import java.util.TreeSet;
  * <ul>
  *   <li>timing: the TFR of a month reaches the fund later (usually the month after: December's in January), so part of
  *   a year's TFR is received in the next year ({@code toLaterYears}, {@code fromEarlierYears});</li>
- *   <li>not covered: payslip months whose TFR is due before the first or after the last statement imported;</li>
+ *   <li>not covered: payslip months whose TFR is due before the first statement imported, or can still arrive after
+ *   the last one;</li>
  *   <li>no payslip: TFR the fund received for a month with no payslip imported;</li>
  *   <li>on top of the TFR the fund also received own (employee) and employer contributions, and took fees: shown, but
  *   they do not touch the TFR comparison.</li>
@@ -36,7 +37,8 @@ public final class TfrCheck {
   /**
    * RECEIVED: the same amount reached the fund {@code lag} months later; RECEIVED_TOGETHER: with the next month's in one
    * payment; AMOUNT_DIFFERENT: the fund received another amount (difference: fund less payslips); NOT_COVERED: due
-   * outside the statements imported; MISSING: not at the fund although a statement covers it.
+   * outside the statements imported, or it can still arrive after the last one (up to {@code MAX_LAG} months late), so
+   * the next statement says; MISSING: not at the fund although the statements cover every month it can arrive in.
    */
   public enum MonthStatus { RECEIVED, RECEIVED_TOGETHER, AMOUNT_DIFFERENT, NOT_COVERED, MISSING }
 
@@ -180,8 +182,10 @@ public final class TfrCheck {
         BigDecimal difference = x.status() == MonthStatus.AMOUNT_DIFFERENT ? r.tfr().subtract(p) : null;
         monthViews.add(new Month(m.toString(), p, r.day(), r.tfr(), x.status(), x.lag(), difference));
       } else {
+        // missing only when even the latest it can arrive (MAX_LAG months late) is in the statements
         LocalDate due = m.plusMonths(lag).atEndOfMonth();
-        boolean covered = !due.isBefore(coveredFrom) && !due.isAfter(coveredTo);
+        LocalDate latest = m.plusMonths(Math.max(lag, MAX_LAG)).atEndOfMonth();
+        boolean covered = !due.isBefore(coveredFrom) && !latest.isAfter(coveredTo);
         if (!covered) {
           add(byYear, m.getYear(), 4, p);
         }
