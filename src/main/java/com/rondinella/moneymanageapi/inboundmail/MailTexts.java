@@ -49,8 +49,7 @@ final class MailTexts {
     en(ImportKind.HYPE_LIST, "Hype: list of movements (PDF)", "Hype: lista movimenti (PDF)");
     en(ImportKind.PAYSLIP, "Payslip (PDF)", "Busta paga (PDF)");
     en(ImportKind.TAX_CERTIFICATE, "CU, yearly certificate (PDF)", "CU (PDF)");
-    en(ImportKind.PENSION_FUND_STATEMENT, "Pension fund: yearly statement (PDF)",
-        "Fondo pensione: estratto conto annuale (PDF)");
+    en(ImportKind.PENSION_FUND_STATEMENT, "Pension fund statement (PDF)", "Estratto del fondo pensione (PDF)");
     en(ImportKind.PRICES, "Prices of a security (CSV)", "Prezzi di un titolo (CSV)");
   }
 

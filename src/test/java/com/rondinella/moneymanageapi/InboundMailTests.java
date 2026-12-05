@@ -263,7 +263,7 @@ class InboundMailTests {
     assertEquals(5, file.get("fresh").asInt());
     assertEquals(0, file.get("look").asInt());
     verify(mailer, timeout(5000)).send(eq(MailRequests.OWNER), contains("file ricevuti (1)"),
-        contains("Fondo pensione: estratto conto annuale (PDF)"));
+        contains("Estratto del fondo pensione (PDF)"));
   }
 
   @Test
