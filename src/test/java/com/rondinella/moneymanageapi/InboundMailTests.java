@@ -5,6 +5,7 @@ import com.rondinella.moneymanageapi.imports.ImportFiles;
 import com.rondinella.moneymanageapi.inboundmail.MailImports;
 import com.rondinella.moneymanageapi.inboundmail.MailRequests;
 import com.rondinella.moneymanageapi.inboundmail.MailSignature;
+import com.rondinella.moneymanageapi.pension.PensionStatementFixtures;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -248,6 +249,21 @@ class InboundMailTests {
     assertEquals(0, count("inbound_mail"));
     Thread.sleep(300);
     verifyNoInteractions(mailer);
+  }
+
+  @Test
+  void aPensionFundStatementIsCheckedWithTheFundsOwnDryRun() throws Exception {
+    assertEquals("ACCEPTED", result(MailRequests.mail()
+        .file("pension-2022.pdf", "application/pdf", PensionStatementFixtures.statement2022())
+        .signed(Instant.now()), 202));
+    checked();
+    assertEquals(0, count("pension_fund"), "nothing written");
+    JsonNode file = pending().get(0).get("files").get(0);
+    assertEquals("PENSION_FUND_STATEMENT", file.get("kind").asString());
+    assertEquals(5, file.get("fresh").asInt());
+    assertEquals(0, file.get("look").asInt());
+    verify(mailer, timeout(5000)).send(eq(MailRequests.OWNER), contains("file ricevuti (1)"),
+        contains("Fondo pensione: estratto conto annuale (PDF)"));
   }
 
   @Test

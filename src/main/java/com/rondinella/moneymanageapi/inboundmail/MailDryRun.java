@@ -9,6 +9,7 @@ import com.rondinella.moneymanageapi.brokertransactions.BrokerTransactionService
 import com.rondinella.moneymanageapi.common.ApiError;
 import com.rondinella.moneymanageapi.crypto.Crypto;
 import com.rondinella.moneymanageapi.imports.ImportKind;
+import com.rondinella.moneymanageapi.pension.PensionStatements;
 import com.rondinella.moneymanageapi.salary.Salary;
 import org.springframework.stereotype.Service;
 import org.springframework.web.multipart.MultipartFile;
@@ -41,9 +42,11 @@ public class MailDryRun {
   private final BrokerTransactionService broker;
   private final BankTransactionService banks;
   private final Salary salary;
+  private final PensionStatements pension;
 
   public MailDryRun(RevolutMergeImport revolut, IntesaImport intesa, HypeImport hype, Crypto crypto,
-                    BrokerTransactionService broker, BankTransactionService banks, Salary salary) {
+                    BrokerTransactionService broker, BankTransactionService banks, Salary salary,
+                    PensionStatements pension) {
     this.revolut = revolut;
     this.intesa = intesa;
     this.hype = hype;
@@ -51,6 +54,7 @@ public class MailDryRun {
     this.broker = broker;
     this.banks = banks;
     this.salary = salary;
+    this.pension = pension;
   }
 
   /**
@@ -107,6 +111,14 @@ public class MailDryRun {
         int look = (int) r.files().stream()
             .filter(f -> f.status() != Salary.Status.THERE && f.status() != Salary.Status.NEW).count();
         yield new Outlook(r.payslipsAdded() + r.certificatesAdded(), there, look, look > 0 ? "NOT_RECONCILED" : null);
+      }
+      // the fund is the one named like the statement, or the only one, as on /import without fundId; the counts are
+      // those the import log keeps: operations added and already there
+      case PENSION_FUND_STATEMENT -> {
+        PensionStatements.ImportResult r = pension.importFiles(files, null, true);
+        int look = (int) r.files().stream().filter(f -> f.status() != PensionStatements.Status.THERE
+            && f.status() != PensionStatements.Status.NEW).count();
+        yield new Outlook(r.movementsAdded(), r.movementsThere(), look, look > 0 ? "NOT_RECONCILED" : null);
       }
       // the security of a prices CSV is always chosen by the user; a portfolio is only a check against money
       case PRICES -> Outlook.look("CHOOSE_SECURITY");
